@@ -15,10 +15,12 @@ final class WeeklyReportWord
     {
         $date = fn ($s) => implode('/', array_reverse(explode('-', $s)));
         $dates = $date($period['start_date']).' – '.$date($period['end_date']);
+        $days = (int) ($period['days'] ?? 7);
+        $label = $days === 7 ? 'tuần' : ($days === 1 ? 'ngày' : 'trong kỳ');
         $body = '';
         $lastListId = self::BULLET_LIST;
         if ($company !== null) {
-            $body = $this->heading('Tổng kết công việc tuần', $dates);
+            $body = $this->heading('Tổng kết công việc '.$label, $dates);
             if ($context !== null) {
                 $body .= $this->p($context);
             }
@@ -30,7 +32,7 @@ final class WeeklyReportWord
                 .$this->decisions($result['recommendations'] ?? [], ++$lastListId);
         }
         foreach ($employees as $person) {
-            $body .= $this->heading('Báo cáo tuần của '.$person['name'], $dates, newPage: $body !== '');
+            $body .= $this->heading('Báo cáo '.$label.' của '.$person['name'], $dates, newPage: $body !== '');
             if ($company === null && $context !== null) {
                 $body .= $this->p($context);
             }
@@ -68,7 +70,7 @@ final class WeeklyReportWord
             if (! $zip->close()) {
                 throw new RuntimeException('Không thể ghi tệp Word.');
             }
-            $name = 'KPS_Bao_cao_tuan_'.$period['start_date'].'_'.$period['end_date'].'.docx';
+            $name = ($days === 7 ? 'KPS_Bao_cao_tuan_' : 'KPS_Tong_hop_bao_cao_').$period['start_date'].'_'.$period['end_date'].'.docx';
 
             return response()->download($path, $name, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'Cache-Control' => 'private, no-store'])->deleteFileAfterSend(true);

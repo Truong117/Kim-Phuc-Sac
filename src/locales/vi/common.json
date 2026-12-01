@@ -17,7 +17,7 @@
       "dashboard": "Tổng quan",
       "newReport": "Báo cáo công việc",
       "reportHistory": "Lịch sử báo cáo",
-      "personalWeeklyReport": "Báo cáo tuần của tôi",
+      "personalWeeklyReport": "Tổng hợp báo cáo của tôi",
       "tasks": "Công việc",
       "customers": "Khách hàng",
       "products": "Sản phẩm",
@@ -2465,8 +2465,8 @@
       "recoveryError": "Chưa kiểm tra được yêu cầu trước. Hãy kiểm tra lại khi kết nối hoặc quyền truy cập được khôi phục.",
       "uncertain": "Chưa xác định yêu cầu đã được nhận hay chưa. Gửi lại cùng góp ý hoặc dùng nút kiểm tra; mã xác nhận được giữ để tránh tạo trùng."
     },
-    "title": "Phân tích báo cáo công việc",
-    "metaTitle": "Phân tích báo cáo | KIM PHỤC SẮC",
+    "title": "Phân tích AI",
+    "metaTitle": "Phân tích AI | KIM PHỤC SẮC",
     "description": "Tổng hợp báo cáo đã khóa trong phạm vi được cấp quyền, kèm căn cứ và đề xuất hỗ trợ.",
     "period": "Kỳ phân tích",
     "periodDays": "{days} ngày",
@@ -2639,7 +2639,12 @@
       "filters": "Chọn kỳ và phạm vi",
       "changeFilters": "Đổi kỳ / phòng ban",
       "reuse": "Đã dùng lại {count} phần nhân viên không thay đổi."
-    }
+    },
+    "monthReviewTitle": "Xác nhận tổng hợp khoảng ngày",
+    "monthReview": "Tổng hợp {count} báo cáo từ {start} đến {end}.",
+    "monthReviewCost": "Lượt tạo mới có thể phát sinh chi phí AI. Các phần có dữ liệu không đổi sẽ được dùng lại khi đủ điều kiện.",
+    "monthReviewCancel": "Hủy",
+    "monthReviewConfirm": "Xác nhận tạo"
   },
   "dailyDocuments": {
     "sourceTitle": "Bản tổng hợp ngày trong phạm vi được phép",
@@ -3377,8 +3382,8 @@
     "changed": "Báo cáo đã thay đổi hoặc chưa hoàn tất. Hãy tải lại báo cáo trước khi xuất Word."
   },
   "personalWeeklyReport": {
-    "title": "Báo cáo tuần của tôi",
-    "subtitle": "Xem phần phân tích của bạn từ báo cáo tổng hợp tuần công ty. Không cần tạo lượt AI riêng.",
+    "title": "Tổng hợp báo cáo của tôi",
+    "subtitle": "Xem tổng hợp ngày, tuần hoặc tháng của bạn. Kết quả được lấy từ bản tổng hợp chung, chỉ hiển thị nội dung cá nhân.",
     "savedPeriods": "Các kỳ đã có bản phân tích",
     "selectPeriod": "Chọn kỳ đã có",
     "periodsError": "Chưa tải được danh sách kỳ. Bạn vẫn có thể chọn ngày kết thúc để xem báo cáo.",
@@ -3388,7 +3393,7 @@
     "previous": "Tuần trước",
     "next": "Tuần sau",
     "period": "Từ {start} đến {end}",
-    "result": "Kết quả tuần của bạn",
+    "result": "Kết quả tổng hợp của bạn",
     "reload": "Tải lại",
     "loading": "Đang tải báo cáo…",
     "forbidden": "Bạn không có quyền xem báo cáo này.",
@@ -3402,9 +3407,10 @@
       "running": "Phần báo cáo của bạn đang được phân tích. Các phần đã hoàn tất được hiển thị bên dưới.",
       "partial": "Phần báo cáo của bạn mới hoàn tất một phần. Các kết quả đã có được giữ lại.",
       "failed": "Chưa phân tích được phần báo cáo của bạn. Vui lòng liên hệ quản trị viên để kiểm tra.",
-      "not_analyzed": "Chưa có báo cáo tổng hợp cho tuần này.",
-      "no_data": "Không có báo cáo đã chốt trong tuần này."
-    }
+      "not_analyzed": "Chưa có báo cáo tổng hợp cho kỳ này.",
+      "no_data": "Không có báo cáo đã chốt trong kỳ này."
+    },
+    "choosePeriod": "Chọn kỳ báo cáo"
   },
   "facebookAnalytics": {
     "sampling": {
@@ -4760,5 +4766,29 @@
     "deleteConfirm": "Xóa ngày nghỉ",
     "deleting": "Đang xóa…",
     "deleted": "Đã xóa “{name}”."
+  },
+  "reportPeriod": {
+    "tabs": "Kỳ báo cáo",
+    "day": "Ngày",
+    "week": "Tuần",
+    "month": "Tháng",
+    "dayLabel": "Ngày báo cáo",
+    "weekLabel": "Tuần báo cáo",
+    "rangeLabel": "Khoảng ngày báo cáo",
+    "choose": "Chọn ngày",
+    "start": "Từ ngày",
+    "end": "Đến ngày",
+    "lastMonth": "Tháng trước",
+    "thisMonth": "Tháng này đến hôm nay",
+    "previousMonth": "Tháng trước trên lịch",
+    "nextMonth": "Tháng sau trên lịch",
+    "chooseStart": "Chọn ngày bắt đầu, rồi ngày kết thúc",
+    "chooseEnd": "Chọn ngày kết thúc",
+    "selected": "Đã chọn {days} ngày · Tối đa 31 ngày",
+    "invalidRange": "Chọn từ 1 đến 31 ngày trong khoảng lịch sử cho phép.",
+    "apply": "Áp dụng",
+    "cancel": "Hủy",
+    "close": "Đóng",
+    "calendarMonth": "Tháng {month} / {year}"
   }
 }

@@ -70,13 +70,15 @@ const navGroups: NavGroup[] = [
           "/reports/new",
           "/reports/makeup/new",
           "/reports/my-weekly-summary",
+          "/reports/my-summary",
         ],
       },
       {
         navigationKey: "reports.history",
         nameKey: "personalWeeklyReport",
         icon: <CalenderIcon fontSize={24} />,
-        path: "/reports/my-weekly-summary",
+        path: "/reports/my-summary",
+        activePaths: ["/reports/my-weekly-summary"],
       },
       {
         navigationKey: "tasks",

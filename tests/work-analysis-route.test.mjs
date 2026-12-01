@@ -24,6 +24,7 @@ const route = (query) =>
 test("existing period-one saved links open the daily analysis with the same run, date and department", () => {
   assert.deepEqual(route("analysis=301&days=1&end=2026-11-05&department=42"), {
     daily: true,
+    mode: "day",
     historyId: 301,
     filters: { end_date: "2026-11-05", days: 1, department_id: 42 },
   });

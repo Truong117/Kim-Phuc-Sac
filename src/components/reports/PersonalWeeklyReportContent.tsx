@@ -30,7 +30,7 @@ export default function PersonalWeeklyReportContent({
       {employee.result && (
         <>
           <WorkAnalysisWeeklyWork
-            weekly
+            weekly={report.period.days === 7}
             groups={employee.work_groups ?? []}
             figures={employee.weekly_figures}
             totals={employee.work_totals ?? []}

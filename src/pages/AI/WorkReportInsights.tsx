@@ -1,11 +1,19 @@
+import { Modal } from "@/components/ui/modal";
+import { useModal } from "@/hooks/useModal";
 import WeeklyWordExport from "@/components/reports/WeeklyWordExport";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import PageMeta from "@/components/common/PageMeta";
 import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import ComponentCard from "@/components/common/ComponentCard";
-import KpsDatePicker from "@/components/common/KpsDatePicker";
+import ReportPeriodTabs from "@/components/reports/ReportPeriodTabs";
+import ReportPeriodPicker from "@/components/reports/ReportPeriodPicker";
+import {
+  defaultReportRange,
+  reportRangeDays,
+  type ReportMode,
+} from "@/utils/reportPeriod";
 import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import Button from "@/components/ui/button/Button";
@@ -40,38 +48,37 @@ const time = (value: string) =>
 const DailyDocuments = lazy(() => import("./DailyDocuments"));
 
 export default function WorkReportInsights() {
-  const [params] = useSearchParams();
-  const { t } = useTranslation("common", { keyPrefix: "dailyDocuments" });
+  const { t } = useTranslation("common", { keyPrefix: "workReportAnalysis" });
+  const [params, setParams] = useSearchParams();
   const today = dateOnlyInTimeZone(new Date(), "Asia/Ho_Chi_Minh");
-  const { daily, filters } = workAnalysisRoute(params, today);
+  const { mode, filters } = workAnalysisRoute(params, today);
+  const previous = useRef<Partial<Record<ReportMode, AnalysisFilters>>>({});
   const sourceLink = params.get("source") === "daily" || params.has("page");
   return (
     <div className="kps-ai-theme">
-      <nav aria-label={t("modeLabel")} className="mb-5 flex gap-3 text-sm">
-        <Link
-          to={`?${workAnalysisSearch({ ...filters, days: 1 })}`}
-          aria-current={daily ? "page" : undefined}
-          className={`rounded-lg border px-4 py-2 transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${daily ? "border-brand-500 bg-brand-500 text-white" : "border-gray-200 text-gray-700 hover:bg-brand-50 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-brand-900/20 dark:hover:text-brand-300"}`}
-        >
-          {t("dayMode")}
-        </Link>
-        <Link
-          to={`?${workAnalysisSearch({ ...filters, days: daily ? 7 : filters.days })}`}
-          aria-current={!daily ? "page" : undefined}
-          className={`rounded-lg border px-4 py-2 transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${!daily ? "border-brand-500 bg-brand-500 text-white" : "border-gray-200 text-gray-700 hover:bg-brand-50 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-brand-900/20 dark:hover:text-brand-300"}`}
-        >
-          {t("periodMode")}
-        </Link>
-      </nav>
+      <PageMeta title={t("metaTitle")} description={t("description")} />
+      <PageBreadCrumb pageTitle={t("title")} />
+      <ReportPeriodTabs
+        mode={mode}
+        onChange={(nextMode) => {
+          previous.current[mode] = filters;
+          const range = defaultReportRange(nextMode, today);
+          const next = previous.current[nextMode] ?? {
+            ...filters,
+            end_date: range.end,
+            days: reportRangeDays(range),
+          };
+          setParams(workAnalysisSearch(next, undefined, nextMode));
+        }}
+      />
       <PeriodWorkReportInsights
-        key={`${daily ? "daily" : "period"}:${sourceLink ? "sources" : "analysis"}`}
-        daily={daily}
+        key={`${mode}:${sourceLink ? "sources" : "analysis"}`}
       />
     </div>
   );
 }
 
-function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
+function PeriodWorkReportInsights() {
   const { t } = useTranslation("common", { keyPrefix: "workReportAnalysis" });
   const [params, setParams] = useSearchParams();
   const sourceLink = params.get("source") === "daily" || params.has("page");
@@ -79,7 +86,7 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
   const [sourceToolsOpen, setSourceToolsOpen] = useState(sourceLink);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number>();
   const today = dateOnlyInTimeZone(new Date(), "Asia/Ho_Chi_Minh");
-  const { filters, historyId } = workAnalysisRoute(params, today);
+  const { filters, historyId, mode } = workAnalysisRoute(params, today);
   const state = useWorkReportAnalysis(filters, historyId);
   const { preview, run, loading, busy, running } = state;
   // Saved links may omit (or carry stale) filter parameters. The frozen run owns its period.
@@ -127,7 +134,7 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
   const updateFilters = (patch: Partial<AnalysisFilters>) => {
     state.clear();
     const next = { ...filters, ...patch };
-    setParams(workAnalysisSearch(next));
+    setParams(workAnalysisSearch(next, undefined, mode));
   };
   const counts = run?.work_counts ?? preview?.work_counts;
   const sources = run?.source_reports ?? preview?.source_reports ?? [];
@@ -151,13 +158,9 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
     [];
   const status = run?.status ?? (counts?.reports ? "not_analyzed" : "no_data");
   const isHistory = historyId !== null;
+  const monthlyReview = useModal();
   return (
     <>
-      <PageMeta
-        title={t(daily ? "dailyMetaTitle" : "metaTitle")}
-        description={t("description")}
-      />
-      <PageBreadCrumb pageTitle={t(daily ? "dailyTitle" : "title")} />
       <div className="space-y-5">
         <ComponentCard title={t("reader.filters")} compact>
           <details open={!run}>
@@ -181,34 +184,28 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
                 {t("reportBasis")}
               </p>
               <div className="grid gap-4 sm:grid-cols-3">
-                <div>
-                  <Label htmlFor="analysis-period">{t("period")}</Label>
-                  <Select
-                    id="analysis-period"
-                    value={String(filters.days)}
-                    options={(daily ? [1] : [7, 30]).map((days) => ({
-                      value: String(days),
-                      label: t("periodDays", { days }),
-                    }))}
-                    onChange={(value) => updateFilters({ days: Number(value) })}
-                    disabled={busy || daily}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="analysis-end">
-                    {t(daily ? "dailyDate" : "endDate")}
-                  </Label>
-                  <KpsDatePicker
-                    id="analysis-end"
-                    value={filters.end_date}
-                    onChange={(end_date) => updateFilters({ end_date })}
-                    ariaLabel={t(daily ? "dailyDate" : "endDate")}
-                    placeholder={t(daily ? "dailyDate" : "endDate")}
-                    maxDate={today}
+                <div className="sm:col-span-2">
+                  <Label htmlFor="report-period-end">{t("period")}</Label>
+                  <ReportPeriodPicker
+                    mode={mode}
+                    value={{
+                      start: addDaysToDateOnly(
+                        filters.end_date,
+                        1 - filters.days,
+                      ),
+                      end: filters.end_date,
+                    }}
+                    onChange={(range) =>
+                      updateFilters({
+                        end_date: range.end,
+                        days: reportRangeDays(range),
+                      })
+                    }
                     minDate={addDaysToDateOnly(
                       today,
-                      -(preview?.max_days_back ?? 365) + filters.days - 1,
+                      -(preview?.max_days_back ?? 365),
                     )}
+                    maxDate={today}
                     disabled={busy}
                   />
                 </div>
@@ -243,7 +240,10 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
               </Button>
             ) : (
               <Button
-                onClick={() => void state.execute()}
+                onClick={() => {
+                  if (mode === "month") monthlyReview.openModal();
+                  else void state.execute();
+                }}
                 disabled={
                   loading ||
                   busy ||
@@ -281,6 +281,45 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
             </span>
           </div>
           <WorkAnalysisRegenerate run={run} onSelect={selectRun} />
+          <Modal
+            isOpen={monthlyReview.isOpen}
+            onClose={monthlyReview.closeModal}
+            ariaLabelledBy="monthly-review-title"
+            className="mx-4 max-w-lg p-6 kps-ai-theme"
+          >
+            <h2
+              id="monthly-review-title"
+              className="mb-4 text-lg font-medium text-gray-900 dark:text-white"
+            >
+              {t("monthReviewTitle")}
+            </h2>
+            <p className="mb-3 text-sm leading-7 text-gray-700 dark:text-gray-300">
+              {t("monthReview", {
+                count: counts?.reports ?? 0,
+                start: formatDateOnly(
+                  addDaysToDateOnly(filters.end_date, 1 - filters.days),
+                ),
+                end: formatDateOnly(filters.end_date),
+              })}
+            </p>
+            <p className="mb-5 text-sm leading-7 text-gray-600 dark:text-gray-400">
+              {t("monthReviewCost")}
+            </p>
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={monthlyReview.closeModal}>
+                {t("monthReviewCancel")}
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  monthlyReview.closeModal();
+                  void state.execute();
+                }}
+              >
+                {t("monthReviewConfirm")}
+              </Button>
+            </div>
+          </Modal>
           {(run?.daily_coverage ?? preview?.daily_coverage) && (
             <p
               role="status"
@@ -514,16 +553,13 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
             id={`panel-${tab}`}
             aria-labelledby={`tab-${tab}`}
           >
-            {tab === "overview" &&
-              run?.period.days === 7 &&
-              run.can_export_word &&
-              run.result && (
-                <WeeklyWordExport
-                  key={run.id}
-                  period={run.period}
-                  target={{ kind: "company", analysis: run.id }}
-                />
-              )}
+            {tab === "overview" && run?.can_export_word && run.result && (
+              <WeeklyWordExport
+                key={run.id}
+                period={run.period}
+                target={{ kind: "company", analysis: run.id }}
+              />
+            )}
             {tab === "overview" &&
               (run?.result ? (
                 <WorkAnalysisResult
@@ -544,11 +580,7 @@ function PeriodWorkReportInsights({ daily }: { daily: boolean }) {
               <WorkAnalysisEmployees
                 weekly={run?.period.days === 7}
                 employees={employees}
-                exportRun={
-                  run?.can_export_word && run.period.days === 7
-                    ? run
-                    : undefined
-                }
+                exportRun={run?.can_export_word ? run : undefined}
                 frozen={Boolean(run)}
                 sources={sources}
                 selectedEmployeeId={selectedEmployeeId}
