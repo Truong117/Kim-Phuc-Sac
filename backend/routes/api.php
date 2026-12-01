@@ -20,6 +20,7 @@ use App\Http\Controllers\ReportHolidayController;
 use App\Http\Controllers\Reports\AssignedReportTasksController;
 use App\Http\Controllers\Reports\CustomerCareController;
 use App\Http\Controllers\Reports\MakeupReportController;
+use App\Http\Controllers\Reports\PersonalReportController;
 use App\Http\Controllers\Reports\PersonalWeeklyReportController;
 use App\Http\Controllers\Reports\ReportCommentController;
 use App\Http\Controllers\Reports\ReportController;
@@ -41,6 +42,7 @@ use App\Http\Controllers\WeeklyPlanning\GoogleDocsPreviewController;
 use App\Http\Controllers\WeeklyPlanning\GoogleDocsSourceController;
 use App\Http\Controllers\WeeklyPlanning\WeeklyPlanController;
 use App\Http\Controllers\WorkspaceController;
+use App\Http\Middleware\EnsureAiReportManager;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', function () {
@@ -131,6 +133,12 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         Route::patch('/appointments/{id}/reschedule', [SpaBookingController::class, 'reschedule'])->whereUuid('id')->middleware('throttle:30,1,spa-booking-write');
         Route::post('/appointments/{id}/cancel', [SpaBookingController::class, 'cancel'])->whereUuid('id')->middleware('throttle:30,1,spa-booking-write');
     });
+    Route::get('/reports/my-summary', PersonalReportController::class)
+        ->middleware('permission:reports.view');
+    Route::get('/reports/my-summary/periods', [PersonalReportController::class, 'periods'])
+        ->middleware('permission:reports.view');
+    Route::get('/reports/my-summary/word', [PersonalReportController::class, 'export'])
+        ->middleware('permission:reports.view');
     Route::get('/reports/my-weekly-summary', PersonalWeeklyReportController::class)
         ->middleware('permission:reports.view');
     Route::get('/reports/my-weekly-summary/word', [PersonalWeeklyReportController::class, 'export'])
@@ -382,7 +390,7 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         ]);
 
     Route::prefix('ai/work-report-analyses')
-        ->middleware(['permission:ai.insights.view', 'permission:reports.view'])
+        ->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view'])
         ->group(function (): void {
             Route::get('/preview', [WorkReportAnalysisController::class, 'preview']);
             Route::get('/history', [WorkReportAnalysisController::class, 'history']);
@@ -395,7 +403,7 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
             Route::post('/{id}/regenerate', [WorkReportAnalysisController::class, 'regenerate'])->whereNumber('id')->middleware('throttle:4,1');
         });
 
-    Route::prefix('ai/daily-documents')->middleware(['permission:ai.insights.view', 'permission:reports.view'])->group(function (): void {
+    Route::prefix('ai/daily-documents')->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view'])->group(function (): void {
         Route::get('/', [DailyDocumentController::class, 'index']);
         Route::post('/batch', [DailyDocumentController::class, 'batch'])->middleware('throttle:4,1');
         Route::post('/reports/{report}', [DailyDocumentController::class, 'store'])->whereNumber('report')->middleware('throttle:4,1');
@@ -405,7 +413,7 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
 
     // AI Daily Report V1: same Sanctum membership + backend permission boundaries.
     Route::prefix('ai/daily-reports')
-        ->middleware(['permission:ai.insights.view', 'permission:reports.view'])
+        ->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view'])
         ->group(function (): void {
             Route::get('/', [AiDailyReportController::class, 'index']);
             Route::get('/available-dates', [AiDailyReportController::class, 'availableDates']);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\AI;
 
 use App\Http\Controllers\Controller;
+use App\Services\AI\ReportPeriodInput;
 use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportRegenerationService;
 use App\Services\Reports\WeeklyReportWord;
@@ -14,12 +15,7 @@ class WorkReportAnalysisController extends Controller
 {
     private function filters(Request $request): array
     {
-        $input = $request->validate([
-            'end_date' => ['required', 'date_format:Y-m-d'], 'days' => ['required', 'integer', 'in:1,7,30'],
-            'department_id' => ['nullable', 'integer', 'min:1'],
-        ]);
-
-        return [$input['end_date'], (int) $input['days'], isset($input['department_id']) ? (int) $input['department_id'] : null];
+        return ReportPeriodInput::filters($request);
     }
 
     public function preview(Request $request, WorkReportAnalysisService $service): JsonResponse
@@ -45,7 +41,6 @@ class WorkReportAnalysisController extends Controller
             'employee_id' => ['required_if:mode,employee', 'prohibited_unless:mode,employee', 'integer', 'min:1']]);
         $viewer = $request->user();
         $run = $service->show($viewer, $id);
-        abort_unless((int) $run->days === 7, 422);
         $report = $service->payload($viewer, $run);
         abort_unless($report['can_export_word'], 403);
         $context = $report['department_id'] === null ? '' : (collect($report['employees'])->pluck('department_name')->filter()->first() ?? 'Phòng ban #'.$report['department_id']).' · ';
@@ -60,7 +55,7 @@ class WorkReportAnalysisController extends Controller
 
             return $word->download($report['period'], [$employee], context: $context);
         }
-        abort_unless($report['result'] !== null, 409, 'Bản tổng hợp tuần chưa sẵn sàng.');
+        abort_unless($report['result'] !== null, 409, 'Bản tổng hợp chưa sẵn sàng.');
 
         return $word->download($report['period'], $input['mode'] === 'full' ? $report['employees'] : [], $report, $context);
     }

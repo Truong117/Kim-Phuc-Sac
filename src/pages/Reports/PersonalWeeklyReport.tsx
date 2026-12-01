@@ -1,19 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import PageMeta from "@/components/common/PageMeta";
 import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import ComponentCard from "@/components/common/ComponentCard";
-import KpsDatePicker from "@/components/common/KpsDatePicker";
 import Button from "@/components/ui/button/Button";
 import Select from "@/components/form/Select";
 import Label from "@/components/form/Label";
+import ReportPeriodTabs from "@/components/reports/ReportPeriodTabs";
+import ReportPeriodPicker from "@/components/reports/ReportPeriodPicker";
 import PersonalWeeklyReportContent from "@/components/reports/PersonalWeeklyReportContent";
 import { ApiServiceError } from "@/services/apiClient";
 import {
-  getPersonalWeeklyPeriods,
-  getPersonalWeeklyReport,
-} from "@/services/personalWeeklyReportService";
+  getPersonalReport,
+  getPersonalReportPeriods,
+} from "@/services/personalReportService";
 import type { PersonalWeeklyReport as Report } from "@/types/personalWeeklyReport";
 import {
   addDaysToDateOnly,
@@ -21,44 +22,77 @@ import {
   formatDateOnly,
 } from "@/utils/dateOnly";
 import {
-  lastReportSaturday,
-  personalReportWeek,
-} from "@/utils/personalReportWeek";
+  defaultReportRange,
+  reportRangeDays,
+  type ReportMode,
+  type ReportRange,
+} from "@/utils/reportPeriod";
+import {
+  workAnalysisRoute,
+  workAnalysisSearch,
+} from "@/utils/workAnalysisRoute";
 
 export default function PersonalWeeklyReport() {
   const { t } = useTranslation("common", { keyPrefix: "personalWeeklyReport" });
   const [params, setParams] = useSearchParams();
+  const today = dateOnlyInTimeZone();
+  const parsed = workAnalysisRoute(params, today);
+  const mode = parsed.mode;
   const [periods, setPeriods] = useState<Report["period"][] | null>(null);
   const [periodError, setPeriodError] = useState(false);
   const [periodVersion, setPeriodVersion] = useState(0);
-  const today = dateOnlyInTimeZone();
-  const endDate = personalReportWeek(
-    params.get("end_date") ?? periods?.[0]?.end_date ?? null,
-    today,
-  );
-  const lastSaturday = lastReportSaturday(today);
-  const maxWeek = addDaysToDateOnly(
-    lastSaturday,
-    today === lastSaturday ? 0 : 7,
-  );
-  const changeWeek = (date: string) => setParams({ end_date: date });
+  const defaultRange = defaultReportRange(mode, today);
+  const matching =
+    periods?.filter((p) =>
+      mode === "day"
+        ? p.days === 1
+        : mode === "week"
+          ? p.days === 7
+          : ![1, 7].includes(p.days),
+    ) ?? [];
+  const savedDefault = matching[0];
+  const range =
+    params.has("end") || params.has("end_date")
+      ? {
+          start: addDaysToDateOnly(
+            parsed.filters.end_date,
+            1 - parsed.filters.days,
+          ),
+          end: parsed.filters.end_date,
+        }
+      : savedDefault
+        ? { start: savedDefault.start_date, end: savedDefault.end_date }
+        : defaultRange;
+  const previous = useRef<Partial<Record<ReportMode, ReportRange>>>({});
+  const setRange = (value: ReportRange, nextMode: ReportMode = mode) => {
+    const query = workAnalysisSearch(
+      {
+        end_date: value.end,
+        days: reportRangeDays(value),
+        department_id: null,
+      },
+      undefined,
+      nextMode,
+    );
+    query.set("end_date", value.end);
+    query.delete("end");
+    setParams(query);
+  };
   const reloadPeriods = () => setPeriodVersion((value) => value + 1);
   useEffect(() => {
     const controller = new AbortController();
-    getPersonalWeeklyPeriods(controller.signal)
+    getPersonalReportPeriods(controller.signal)
       .then((available) => {
-        if (controller.signal.aborted) return;
-        setPeriods(available);
-        setPeriodError(false);
+        if (!controller.signal.aborted) {
+          setPeriods(available);
+          setPeriodError(false);
+        }
       })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        if (
-          error instanceof ApiServiceError &&
-          [401, 403].includes(error.status)
-        )
+      .catch(() => {
+        if (!controller.signal.aborted) {
           setPeriods([]);
-        setPeriodError(true);
+          setPeriodError(true);
+        }
       });
     return () => controller.abort();
   }, [periodVersion]);
@@ -69,28 +103,54 @@ export default function PersonalWeeklyReport() {
         description={t("subtitle")}
       />
       <PageBreadCrumb pageTitle={t("title")} />
-      <div className="kps-ai-theme space-y-5">
-        <ComponentCard title={t("chooseWeek")}>
+      <div className="space-y-5 kps-ai-theme">
+        <ReportPeriodTabs
+          mode={mode}
+          onChange={(nextMode) => {
+            previous.current[mode] = range;
+            setRange(
+              previous.current[nextMode] ?? defaultReportRange(nextMode, today),
+              nextMode,
+            );
+          }}
+        />
+        <ComponentCard title={t("choosePeriod")}>
           <p className="mb-4 text-sm leading-6 text-gray-600 dark:text-gray-300">
             {t("subtitle")}
           </p>
-          {periods && periods.length > 0 && (
+          {matching.length > 0 && (
             <div className="mb-4 max-w-lg">
               <Label htmlFor="personal-saved-period">{t("savedPeriods")}</Label>
               <Select
                 id="personal-saved-period"
                 value={
-                  periods.some((period) => period.end_date === endDate)
-                    ? endDate
+                  matching.some(
+                    (p) =>
+                      p.start_date === range.start && p.end_date === range.end,
+                  )
+                    ? mode === "month"
+                      ? range.start + ":" + range.end
+                      : range.end
                     : ""
                 }
                 placeholder={t("selectPeriod")}
-                onChange={changeWeek}
-                options={periods.map((period) => ({
-                  value: period.end_date,
+                onChange={(value) => {
+                  const p = matching.find(
+                    (p) =>
+                      (mode === "month"
+                        ? p.start_date + ":" + p.end_date
+                        : p.end_date) === value,
+                  );
+                  if (p) setRange({ start: p.start_date, end: p.end_date });
+                }}
+                options={matching.map((p) => ({
+                  value:
+                    mode === "month"
+                      ? p.start_date + ":" + p.end_date
+                      : p.end_date,
                   label: t("period", {
-                    start: formatDateOnly(period.start_date),
-                    end: formatDateOnly(period.end_date),
+                    start: formatDateOnly(p.start_date),
+                    end: formatDateOnly(p.end_date),
                   }),
                 }))}
               />
@@ -99,7 +159,7 @@ export default function PersonalWeeklyReport() {
           {periodError && (
             <div
               role="alert"
-              className="mb-4 space-y-2 text-sm text-warning-700 dark:text-warning-300"
+              className="mb-4 text-sm text-warning-700 dark:text-warning-300"
             >
               <p>{t("periodsError")}</p>
               <Button variant="outline" onClick={reloadPeriods}>
@@ -107,61 +167,69 @@ export default function PersonalWeeklyReport() {
               </Button>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              onClick={() => changeWeek(addDaysToDateOnly(endDate, -7))}
-            >
-              {t("previous")}
-            </Button>
-            <div className="w-full sm:w-64">
-              <KpsDatePicker
-                value={endDate}
-                onChange={changeWeek}
-                ariaLabel={t("weekEnding")}
-                placeholder={t("weekEnding")}
-                maxDate={maxWeek}
-              />
+          {mode === "week" && (
+            <div className="mb-3 flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={range.start <= addDaysToDateOnly(today, -358)}
+                onClick={() =>
+                  setRange({
+                    start: addDaysToDateOnly(range.start, -7),
+                    end: addDaysToDateOnly(range.end, -7),
+                  })
+                }
+              >
+                {t("previous")}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={addDaysToDateOnly(range.end, 7) > today}
+                onClick={() =>
+                  setRange({
+                    start: addDaysToDateOnly(range.start, 7),
+                    end: addDaysToDateOnly(range.end, 7),
+                  })
+                }
+              >
+                {t("next")}
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              disabled={addDaysToDateOnly(endDate, 7) > maxWeek}
-              onClick={() => changeWeek(addDaysToDateOnly(endDate, 7))}
-            >
-              {t("next")}
-            </Button>
+          )}
+          <div className="max-w-xl">
+            <ReportPeriodPicker
+              mode={mode}
+              value={range}
+              onChange={setRange}
+              minDate={addDaysToDateOnly(today, -365)}
+              maxDate={today}
+            />
           </div>
-          <p className="mt-3 text-sm font-medium text-gray-800 dark:text-gray-200">
+          <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">
             {t("period", {
-              start: formatDateOnly(addDaysToDateOnly(endDate, -6)),
-              end: formatDateOnly(endDate),
+              start: formatDateOnly(range.start),
+              end: formatDateOnly(range.end),
             })}
           </p>
         </ComponentCard>
-        {periods === null && !periodError && !params.has("end_date") ? (
-          <p role="status" className="text-sm text-gray-500 dark:text-gray-400">
-            {t("loading")}
-          </p>
-        ) : (
-          <WeeklyResult
-            key={endDate}
-            endDate={endDate}
-            onReloadPeriods={reloadPeriods}
-          />
-        )}
+        <WeeklyResult
+          key={`${range.start}:${range.end}`}
+          range={range}
+          onReloadPeriods={reloadPeriods}
+        />
       </div>
     </>
   );
 }
 
 function WeeklyResult({
-  endDate,
+  range,
   onReloadPeriods,
 }: {
-  endDate: string;
+  range: ReportRange;
   onReloadPeriods: () => void;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "personalWeeklyReport" });
+  const { start, end } = range;
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -171,7 +239,7 @@ function WeeklyResult({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const next = await getPersonalWeeklyReport(endDate, controller.signal);
+        const next = await getPersonalReport({ start, end }, controller.signal);
         if (controller.signal.aborted) return;
         setReport(next);
         setError(null);
@@ -201,7 +269,7 @@ function WeeklyResult({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [endDate, version, t]);
+  }, [start, end, version, t]);
   return (
     <ComponentCard title={t("result")}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">

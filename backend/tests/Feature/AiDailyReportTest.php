@@ -236,7 +236,8 @@ class AiDailyReportTest extends TestCase
 
         $membership = $owner->organizationMemberships()->firstOrFail();
         DB::table('membership_roles')->where('membership_id', $membership->id)->delete();
-        $limitedRole = $this->createRole('AI_LIMITED');
+        $limitedRole = $this->createRole('ADMIN');
+        DB::table('role_permissions')->where('role_id', $limitedRole)->delete();
         $this->attachRole((int) $membership->id, $limitedRole, true);
         $this->grantPermission($limitedRole, $this->createPermission('ai.insights.view'), null);
         $this->grantPermission($limitedRole, $this->createPermission('reports.view'), 'SELF');
@@ -350,7 +351,8 @@ class AiDailyReportTest extends TestCase
         ] as $case) {
             $viewer = User::factory()->create();
             $membership = $this->createMembership($viewer, departmentId: null);
-            $roleId = $this->createRole($case['role']);
+            $roleId = $this->createRole('ADMIN');
+            DB::table('role_permissions')->where('role_id', $roleId)->delete();
             $this->attachRole($membership['membership_id'], $roleId, true);
             $this->grantPermission($roleId, $this->createPermission('ai.insights.view'), null);
             $this->grantPermission($roleId, $this->createPermission('reports.view'), $case['scope']);
@@ -413,7 +415,7 @@ class AiDailyReportTest extends TestCase
             ->getJson('/api/ai/daily-reports/history')->assertOk()->assertJsonCount(0, 'data');
     }
 
-    public function test_department_manager_explicitly_granted_ai_sees_only_own_department_snapshot(): void
+    public function test_approved_admin_with_department_scoped_permissions_sees_only_own_department_snapshot(): void
     {
         Queue::fake();
         $org = DB::table('organizations')->where('code', 'KPS')->value('id');
@@ -426,14 +428,15 @@ class AiDailyReportTest extends TestCase
             'organization_id' => $org, 'code' => 'AI_SALES', 'name' => 'Sales',
             'is_active' => true, 'created_at' => $now, 'updated_at' => $now,
         ]);
-        $manager = $this->member('DEPARTMENT_MANAGER', (int) $marketing);
+        $manager = $this->member('ADMIN', (int) $marketing);
         $inScope = $this->member('OFFICE_STAFF', (int) $marketing);
         $outOfScope = $this->member('OFFICE_STAFF', (int) $sales);
         $outOfScope->update(['name' => 'Sales Hidden']);
         $inScopeId = $this->addDailyReport($inScope);
         $outOfScopeId = $this->addDailyReport($outOfScope);
 
-        $roleId = (int) DB::table('roles')->where('code', 'DEPARTMENT_MANAGER')->value('id');
+        $roleId = (int) DB::table('roles')->where('code', 'ADMIN')->value('id');
+        $this->grantPermission($roleId, $this->createPermission('reports.view'), 'DEPARTMENT');
         $permissionId = $this->createPermission('ai.insights.view');
         $this->grantPermission($roleId, $permissionId, null);
 

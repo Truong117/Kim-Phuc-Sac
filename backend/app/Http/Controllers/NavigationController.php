@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\DataScope;
 use App\Models\User;
+use App\Services\AI\AiReportAccess;
 use App\Services\AuthorizationService;
 use App\Services\ReportParticipationService;
 use App\Services\Social\Analytics\FacebookAnalyticsAccess;
@@ -45,6 +46,10 @@ class NavigationController extends Controller
             }
 
             $isAllowed = $authorization->allows($user, $permission);
+            if ($navigationKey === 'ai.insights') {
+                $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
+                    && $authorization->allows($user, 'reports.view');
+            }
             if ($navigationKey === 'weekly-plans') {
                 $isAllowed = $isAllowed && in_array(
                     $authorization->scopeFor($user, $permission),

@@ -32,8 +32,9 @@ export default function WeeklyWordExport({ period, target }: Props) {
     try {
       const path =
         target.kind === "personal"
-          ? "/api/reports/my-weekly-summary/word?" +
+          ? "/api/reports/my-summary/word?" +
             new URLSearchParams({
+              start_date: period.start_date,
               end_date: period.end_date,
               version: target.version,
             })
@@ -57,9 +58,12 @@ export default function WeeklyWordExport({ period, target }: Props) {
             : "Tong_hop"
           : target.name.replace(/[^\p{L}\p{N}_-]+/gu, "_");
       a.download =
-        ["KPS_Bao_cao_tuan", name, period.start_date, period.end_date].join(
-          "_",
-        ) + ".docx";
+        [
+          period.days === 7 ? "KPS_Bao_cao_tuan" : "KPS_Tong_hop_bao_cao",
+          name,
+          period.start_date,
+          period.end_date,
+        ].join("_") + ".docx";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {

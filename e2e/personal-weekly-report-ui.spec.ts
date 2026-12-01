@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PersonalWeeklyReport } from "../src/types/personalWeeklyReport";
 
-const endpoint = "/api/reports/my-weekly-summary";
+const endpoint = "/api/reports/my-summary";
 const evidence = [{ report_id: 71, item_id: 711, quote: "Đã thiết kế 2 ảnh" }];
 function sample(
   status: PersonalWeeklyReport["status"] = "completed",
@@ -118,7 +118,10 @@ async function setup(
     options.path ?? "/reports/my-weekly-summary?end_date=2026-11-07",
   );
   await expect(
-    page.getByRole("heading", { name: "Báo cáo tuần của tôi", exact: true }),
+    page.getByRole("heading", {
+      name: "Tổng hợp báo cáo của tôi",
+      exact: true,
+    }),
   ).toBeVisible();
   return requests;
 }
@@ -161,61 +164,115 @@ test("staff reads focused grouped work with sources at the end and GET requests 
   ).toHaveCount(0);
 });
 
-test("the personal reader preserves repeated claims, complete work descriptions and decision order", async ({ page }) => {
+test("the personal reader preserves repeated claims, complete work descriptions and decision order", async ({
+  page,
+}) => {
   const report = sample();
   const employee = report.employee!;
   const group = employee.work_groups![0];
-  group.text = "Ghi nhận từ nguồn: Bàn giao bản đầu.\nCòn hai bước đối chiếu chi tiết.";
-  const review = { text: "Nhận xét có căn cứ: Lần ghi nhận này cần giữ lại.", evidence };
+  group.text =
+    "Ghi nhận từ nguồn: Bàn giao bản đầu.\nCòn hai bước đối chiếu chi tiết.";
+  const review = {
+    text: "Nhận xét có căn cứ: Lần ghi nhận này cần giữ lại.",
+    evidence,
+  };
   employee.result!.overview = [review];
   employee.result!.highlights = [review];
   employee.result!.recommendations = [
-    {text: "Đề xuất: Xác nhận bản đầu.", priority: "normal", evidence},
-    {text: "Đề xuất: Duyệt bản tiếp theo.", priority: "high", evidence},
+    { text: "Đề xuất: Xác nhận bản đầu.", priority: "normal", evidence },
+    { text: "Đề xuất: Duyệt bản tiếp theo.", priority: "high", evidence },
   ];
   await setup(page, () => report);
   await expect(page.getByText(group.text, { exact: true })).toBeVisible();
   await expect(page.getByText(review.text, { exact: true })).toHaveCount(2);
-  await expect(page.locator("summary").filter({ hasText: /Đề xuất:/ })).toHaveText([
+  await expect(
+    page.locator("summary").filter({ hasText: /Đề xuất:/ }),
+  ).toHaveText([
     /Đề xuất: Xác nhận bản đầu\./,
     /Đề xuất: Duyệt bản tiếp theo\./,
   ]);
 });
 
-test("personal weekly figures preserve work and keep uncertain quantities in clarification", async ({ page }) => {
+test("personal weekly figures preserve work and keep uncertain quantities in clarification", async ({
+  page,
+}) => {
   const report = sample();
   report.employee!.weekly_figures = [
-    { label: "Ảnh và video/Reel đã đăng", text: "6 ảnh, 4 video/Reel (2 kênh)" },
+    {
+      label: "Ảnh và video/Reel đã đăng",
+      text: "6 ảnh, 4 video/Reel (2 kênh)",
+    },
   ];
   report.employee!.work_totals = [
-    { metric: "Ảnh đã đăng trên Kênh A", total: 6, unit: "ảnh", status: "confirmed", entries: [] },
-    { metric: "Bài SEO chưa rõ phạm vi", total: null, unit: "bài", status: "needs_confirmation", entries: [] },
+    {
+      metric: "Ảnh đã đăng trên Kênh A",
+      total: 6,
+      unit: "ảnh",
+      status: "confirmed",
+      entries: [],
+    },
+    {
+      metric: "Bài SEO chưa rõ phạm vi",
+      total: null,
+      unit: "bài",
+      status: "needs_confirmation",
+      entries: [],
+    },
   ];
   await setup(page, () => report);
-  await expect(page.locator("dt").filter({ hasText: "Ảnh và video/Reel đã đăng" })).toBeVisible();
-  await expect(page.locator("dd").filter({ hasText: "6 ảnh, 4 video/Reel (2 kênh)" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Thiết kế nội dung" })).toBeVisible();
-  await expect(page.getByText("Đã thiết kế 2 ảnh", { exact: true })).toBeVisible();
-  await expect(page.getByText("Ảnh đã đăng trên Kênh A:", { exact: false })).toHaveCount(0);
+  await expect(
+    page.locator("dt").filter({ hasText: "Ảnh và video/Reel đã đăng" }),
+  ).toBeVisible();
+  await expect(
+    page.locator("dd").filter({ hasText: "6 ảnh, 4 video/Reel (2 kênh)" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Thiết kế nội dung" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Đã thiết kế 2 ảnh", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Ảnh đã đăng trên Kênh A:", { exact: false }),
+  ).toHaveCount(0);
   await page.locator("summary").filter({ hasText: "Cần làm rõ" }).click();
-  await expect(page.getByText("Bài SEO chưa rõ phạm vi (bài)", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Nhận xét", exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Bài SEO chưa rõ phạm vi (bài)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Nhận xét", exact: true }),
+  ).toBeVisible();
 });
 
 for (const hasFigures of [false, true]) {
-  test(`personal quantity display respects ${hasFigures ? "an explicitly empty weekly figure list" : "legacy data"}`, async ({ page }) => {
+  test(`personal quantity display respects ${hasFigures ? "an explicitly empty weekly figure list" : "legacy data"}`, async ({
+    page,
+  }) => {
     const report = sample();
     report.employee!.weekly_figures = hasFigures ? [] : undefined;
-    report.employee!.weekly_revenue = { amount: 1200000, display: "1.200.000 đồng" };
+    report.employee!.weekly_revenue = {
+      amount: 1200000,
+      display: "1.200.000 đồng",
+    };
     report.employee!.work_totals = [
-      { metric: "Chỉ số thử nghiệm", total: 2, unit: "ảnh", status: "confirmed", entries: [] },
+      {
+        metric: "Chỉ số thử nghiệm",
+        total: 2,
+        unit: "ảnh",
+        status: "confirmed",
+        entries: [],
+      },
     ];
     await setup(page, () => report);
-    await expect(page.getByText("1.200.000 đồng", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("1.200.000 đồng", { exact: true }),
+    ).toBeVisible();
     const oldChip = page.getByText("Chỉ số thử nghiệm:", { exact: false });
     if (!hasFigures) await expect(oldChip).toBeVisible();
     else await expect(oldChip).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Thiết kế nội dung" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Thiết kế nội dung" }),
+    ).toBeVisible();
   });
 }
 
@@ -234,7 +291,7 @@ test("personal Word export uses the selected week and the displayed employee rev
     page.getByRole("combobox", { name: "Nội dung file Word" }),
   ).toHaveCount(0);
   let url: URL | undefined;
-  await page.route("**/api/reports/my-weekly-summary/word?**", (route) => {
+  await page.route("**/api/reports/my-summary/word?**", (route) => {
     url = new URL(route.request().url());
     return route.fulfill({
       contentType:
@@ -248,6 +305,7 @@ test("personal Word export uses the selected week and the displayed employee rev
   ]);
   expect(file.suggestedFilename()).toContain("2026-11-01_2026-11-07");
   expect(Object.fromEntries(url!.searchParams)).toEqual({
+    start_date: "2026-11-01",
     end_date: "2026-11-07",
     version: report.export_version,
   });
@@ -315,8 +373,8 @@ test("empty and failed weeks have useful messages and no generation button", asy
   page,
 }) => {
   for (const [status, message] of [
-    ["not_analyzed", "Chưa có báo cáo tổng hợp cho tuần này."],
-    ["no_data", "Không có báo cáo đã chốt trong tuần này."],
+    ["not_analyzed", "Chưa có báo cáo tổng hợp cho kỳ này."],
+    ["no_data", "Không có báo cáo đã chốt trong kỳ này."],
     ["failed", "Chưa phân tích được phần báo cáo của bạn."],
   ] as const) {
     await page.unrouteAll();
@@ -458,7 +516,7 @@ test("an explicit Sunday link retains its exact dates and the calendar permits S
   ).toBeVisible();
   await page
     .getByRole("button", {
-      name: "Ngày kết thúc kỳ 7 ngày: 08/11/2026",
+      name: "Tuần báo cáo: 08/11/2026",
       exact: true,
     })
     .click();

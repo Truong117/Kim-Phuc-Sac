@@ -174,13 +174,11 @@ test("focused daily reader shows AI groups and retries only the failed part", as
   await expect(
     page.getByText("Dự kiến đăng 30 video", { exact: true }),
   ).toHaveCount(0);
-  await page
-    .getByRole("link", { name: "Theo kỳ / báo cáo tuần", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Tuần", exact: true }).click();
   await expect(
     page
       .getByRole("heading", {
-        name: "Phân tích báo cáo công việc",
+        name: "Phân tích AI",
         exact: true,
       })
       .first(),

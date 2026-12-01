@@ -1,3 +1,4 @@
+import { addDaysToDateOnly } from "@/utils/dateOnly";
 import { apiRequest } from "@/services/apiClient";
 import type {
   AnalysisFilters,
@@ -14,6 +15,7 @@ export const previewWorkAnalysis = (
   signal?: AbortSignal,
 ) => {
   const query = new URLSearchParams({
+    start_date: addDaysToDateOnly(filters.end_date, 1 - filters.days),
     end_date: filters.end_date,
     days: String(filters.days),
   });
@@ -31,7 +33,10 @@ export const createWorkAnalysis = (
 ) =>
   data<WorkReportAnalysis>("", {
     method: "POST",
-    body: JSON.stringify(filters),
+    body: JSON.stringify({
+      ...filters,
+      start_date: addDaysToDateOnly(filters.end_date, 1 - filters.days),
+    }),
     signal,
   });
 export const retryWorkAnalysis = (id: number, signal?: AbortSignal) =>
@@ -45,7 +50,11 @@ export const regenerateWorkAnalysis = (
 ) =>
   apiRequest<AnalysisRegeneration>(`${root}/${id}/regenerate`, {
     method: "POST",
-    body: JSON.stringify({ idempotency_key: key, review_feedback: feedback, summary_only: summaryOnly }),
+    body: JSON.stringify({
+      idempotency_key: key,
+      review_feedback: feedback,
+      summary_only: summaryOnly,
+    }),
     signal,
   });
 export const getAnalysisRegeneration = (key: string, signal?: AbortSignal) =>

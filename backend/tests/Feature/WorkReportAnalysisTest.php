@@ -182,11 +182,11 @@ class WorkReportAnalysisTest extends TestCase
         $this->attachRole((int) $limited->organizationMemberships()->firstOrFail()->id, $role);
         $this->grantPermission($role, $this->createPermission('ai.insights.view'), 'OWN');
         $this->app['auth']->forgetGuards();
-        $this->actingAs($limited, 'web')->getJson('/api/ai/work-report-analyses/'.$id)->assertNotFound();
-        $this->getJson('/api/ai/work-report-analyses/'.$id.'/sources')->assertNotFound();
-        $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertNotFound();
+        $this->actingAs($limited, 'web')->getJson('/api/ai/work-report-analyses/'.$id)->assertForbidden();
+        $this->getJson('/api/ai/work-report-analyses/'.$id.'/sources')->assertForbidden();
+        $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertForbidden();
         $this->getJson('/api/reports/'.$report)->assertNotFound();
-        $this->getJson('/api/ai/work-report-analyses/preview?end_date=2026-11-01&days=1&department_id='.$department)->assertUnprocessable();
+        $this->getJson('/api/ai/work-report-analyses/preview?end_date=2026-11-01&days=1&department_id='.$department)->assertForbidden();
         $this->app['auth']->forgetGuards();
         $this->actingAs($owner, 'web')->getJson('/api/ai/work-report-analyses/preview?end_date=2026-11-01&days=1&department_id='.$department)
             ->assertOk()->assertJsonPath('data.work_counts.reports', 1);
