@@ -98,10 +98,10 @@ class WorkReportSnapshot
     {
         $end = CarbonImmutable::createFromFormat('!Y-m-d', $endDate, 'Asia/Ho_Chi_Minh');
         $today = $this->clock->now()->setTimezone('Asia/Ho_Chi_Minh')->toDateString();
-        if (! in_array($days, [1, 7, 30], true) || ! $end || $end->toDateString() !== $endDate
+        if (($days < 1 || $days > 31) || ! $end || $end->toDateString() !== $endDate
             || $endDate > $today
             || $end->subDays($days - 1)->toDateString() < CarbonImmutable::parse($today)->subDays((int) config('work_report_ai.max_days_back'))->toDateString()) {
-            throw ValidationException::withMessages(['end_date' => 'Kỳ phân tích phải gồm 1, 7 hoặc 30 ngày trong giới hạn lịch sử cho phép.']);
+            throw ValidationException::withMessages(['end_date' => 'Kỳ phân tích phải gồm từ 1 đến 31 ngày trong giới hạn lịch sử cho phép.']);
         }
 
         return ['start_date' => $end->subDays($days - 1)->toDateString(), 'end_date' => $endDate, 'days' => $days, 'timezone' => 'Asia/Ho_Chi_Minh'];

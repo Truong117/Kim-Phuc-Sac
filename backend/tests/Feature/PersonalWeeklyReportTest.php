@@ -154,7 +154,8 @@ class PersonalWeeklyReportTest extends TestCase
         $daily = $this->createAnalysis('2026-11-04', 1);
         $this->actingAs($admin, 'web')->getJson('/api/ai/work-report-analyses/'.$daily->id)->assertOk()
             ->assertJsonMissingPath('data.weekly_revenue');
-        $this->getJson('/api/ai/work-report-analyses/'.$daily->id.'/word?mode=full')->assertUnprocessable();
+        $dailyWord = $this->wordText($this->get('/api/ai/work-report-analyses/'.$daily->id.'/word?mode=full'));
+        $this->assertStringContainsString('Tổng kết công việc ngày', $dailyWord);
     }
 
     private function wordXmlParts($response, string ...$parts): array

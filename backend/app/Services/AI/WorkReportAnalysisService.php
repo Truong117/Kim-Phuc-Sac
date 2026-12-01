@@ -361,6 +361,8 @@ class WorkReportAnalysisService
                     $e['work_totals'], $e['weekly_revenue'] ?? null,
                 )], $employees);
             }
+        }
+        if ($includeContent) {
             $weeklyFields['can_export_word'] = $this->sources->membership($viewer)->roles()
                 ->whereIn('roles.code', ['ADMIN', 'EXECUTIVE_ASSISTANT'])->exists();
         }

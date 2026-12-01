@@ -87,7 +87,8 @@ class DailyDocumentBatchTest extends TestCase
         $department = DB::table('departments')->insertGetId(['organization_id' => $org, 'code' => 'BATCH', 'name' => 'Batch department', 'is_active' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $viewer = User::factory()->create();
         $membership = $this->createMembership($viewer, departmentId: $department);
-        $role = $this->createRole('BATCH_SCOPE_REVIEWER');
+        $role = $this->createRole('ADMIN');
+        DB::table('role_permissions')->where('role_id', $role)->delete();
         $this->attachRole($membership['membership_id'], $role, true);
         $this->grantPermission($role, $this->createPermission('reports.view'), DataScope::ORGANIZATION->value);
         $this->grantPermission($role, $this->createPermission('ai.insights.view'), DataScope::DEPARTMENT->value);

@@ -104,12 +104,28 @@ function sampleRun(
 ): WorkReportAnalysis {
   const employees = [employee(7, "Nhân viên A"), employee(8, "Nhân viên B")];
   if ((options.days ?? 7) === 7) {
-    employees[0].weekly_revenue = { amount: 2000000, display: "2.000.000 đồng" };
-    employees[1].weekly_revenue = { amount: 1500000, display: "1.500.000 đồng" };
+    employees[0].weekly_revenue = {
+      amount: 2000000,
+      display: "2.000.000 đồng",
+    };
+    employees[1].weekly_revenue = {
+      amount: 1500000,
+      display: "1.500.000 đồng",
+    };
   }
   if (options.figures) {
-    employees[0].weekly_figures = [{ label: "Ảnh và video/Reel đã đăng", text: "6 ảnh, 4 video/Reel (2 kênh)" }];
-    employees[1].weekly_figures = [{ label: "Ảnh và video/Reel đã đăng", text: "2 ảnh, 1 video/Reel (1 kênh)" }];
+    employees[0].weekly_figures = [
+      {
+        label: "Ảnh và video/Reel đã đăng",
+        text: "6 ảnh, 4 video/Reel (2 kênh)",
+      },
+    ];
+    employees[1].weekly_figures = [
+      {
+        label: "Ảnh và video/Reel đã đăng",
+        text: "2 ảnh, 1 video/Reel (1 kênh)",
+      },
+    ];
   }
   if (options.partial || options.truncated)
     employees[1] = {
@@ -221,7 +237,9 @@ async function setup(
   const posts: { path: string; body: unknown }[] = [];
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/workspaces")
-      return route.fulfill({ json: { workspaces: [{ id: "internal", home: "/", sections: [] }] } });
+      return route.fulfill({
+        json: { workspaces: [{ id: "internal", home: "/", sections: [] }] },
+      });
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname;
@@ -298,8 +316,12 @@ test("weekly reader downloads the displayed full, summary and selected employee 
   page,
 }) => {
   const posts = await setup(page);
-  await expect(page.getByText("Doanh thu cá nhân trong tuần", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("3.500.000 đồng", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("Doanh thu cá nhân trong tuần", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText("3.500.000 đồng", { exact: true })).toHaveCount(
+    0,
+  );
   const urls: URL[] = [];
   await page.route("**/api/ai/work-report-analyses/41/word?**", (route) => {
     urls.push(new URL(route.request().url()));
@@ -322,10 +344,16 @@ test("weekly reader downloads the displayed full, summary and selected employee 
     .selectOption("summary");
   await download();
   await page.getByRole("tab", { name: "Theo nhân viên", exact: true }).click();
-  await expect(employeePanel(page, "Nhân viên A").getByText("2.000.000 đồng")).toBeVisible();
+  await expect(
+    employeePanel(page, "Nhân viên A").getByText("2.000.000 đồng"),
+  ).toBeVisible();
   await page.getByRole("button", { name: /^Nhân viên B / }).click();
-  await expect(employeePanel(page, "Nhân viên B").getByText("1.500.000 đồng")).toBeVisible();
-  await expect(page.getByText("2.000.000 đồng", { exact: true })).toHaveCount(0);
+  await expect(
+    employeePanel(page, "Nhân viên B").getByText("1.500.000 đồng"),
+  ).toBeVisible();
+  await expect(page.getByText("2.000.000 đồng", { exact: true })).toHaveCount(
+    0,
+  );
   await download();
   expect(urls.map((url) => Object.fromEntries(url.searchParams))).toEqual([
     { mode: "full" },
@@ -335,21 +363,37 @@ test("weekly reader downloads the displayed full, summary and selected employee 
   expect(posts).toEqual([]);
 });
 
-test("admin weekly figures use the personal row display and follow the selected employee", async ({ page }) => {
+test("admin weekly figures use the personal row display and follow the selected employee", async ({
+  page,
+}) => {
   const posts = await setup(page, { figures: true });
   await page.getByRole("tab", { name: "Theo nhân viên", exact: true }).click();
   const first = employeePanel(page, "Nhân viên A");
-  await expect(first.locator("dt").filter({ hasText: "Ảnh và video/Reel đã đăng" })).toBeVisible();
-  await expect(first.locator("dd").filter({ hasText: "6 ảnh, 4 video/Reel (2 kênh)" })).toBeVisible();
-  await expect(first.getByRole("heading", { name: "Thiết kế của Nhân viên A" })).toBeVisible();
+  await expect(
+    first.locator("dt").filter({ hasText: "Ảnh và video/Reel đã đăng" }),
+  ).toBeVisible();
+  await expect(
+    first.locator("dd").filter({ hasText: "6 ảnh, 4 video/Reel (2 kênh)" }),
+  ).toBeVisible();
+  await expect(
+    first.getByRole("heading", { name: "Thiết kế của Nhân viên A" }),
+  ).toBeVisible();
   await expect(first.getByText("Ảnh đã tạo:", { exact: false })).toHaveCount(0);
   await first.locator("summary").filter({ hasText: "Cần làm rõ" }).click();
-  await expect(first.getByText("Doanh thu (đồng)", { exact: true })).toBeVisible();
+  await expect(
+    first.getByText("Doanh thu (đồng)", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /^Nhân viên B / }).click();
   const second = employeePanel(page, "Nhân viên B");
-  await expect(second.locator("dd").filter({ hasText: "2 ảnh, 1 video/Reel (1 kênh)" })).toBeVisible();
-  await expect(page.getByText("6 ảnh, 4 video/Reel (2 kênh)", { exact: true })).toHaveCount(0);
-  await expect(second.getByRole("heading", { name: "Thiết kế của Nhân viên B" })).toBeVisible();
+  await expect(
+    second.locator("dd").filter({ hasText: "2 ảnh, 1 video/Reel (1 kênh)" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("6 ảnh, 4 video/Reel (2 kênh)", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    second.getByRole("heading", { name: "Thiết kế của Nhân viên B" }),
+  ).toBeVisible();
   expect(posts).toEqual([]);
 });
 
@@ -477,7 +521,12 @@ test("changed source uses explicit update and reports employee reuse", async ({
   expect(posts).toEqual([
     {
       path: root,
-      body: { end_date: "2026-11-01", days: 7, department_id: null },
+      body: {
+        end_date: "2026-11-01",
+        days: 7,
+        department_id: null,
+        start_date: "2026-10-26",
+      },
     },
   ]);
 });
@@ -531,10 +580,20 @@ for (const days of [1, 7] as const) {
         .filter({ hasText: "Xác nhận phiên bản được duyệt" }),
     ).toBeVisible();
     if (days === 7) {
-      await expect(page.getByText(result().overview[0].text, { exact: true })).toBeVisible();
-      await expect(page.locator("summary").filter({ hasText: "Đề xuất: Đề xuất: Xác nhận phiên bản được duyệt" })).toBeVisible();
+      await expect(
+        page.getByText(result().overview[0].text, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.locator("summary").filter({
+          hasText: "Đề xuất: Đề xuất: Xác nhận phiên bản được duyệt",
+        }),
+      ).toBeVisible();
     } else {
-      await expect(page.getByText(/Nhận xét có căn cứ:|Ghi nhận từ nguồn:|Đề xuất: Đề xuất:/)).not.toBeVisible();
+      await expect(
+        page.getByText(
+          /Nhận xét có căn cứ:|Ghi nhận từ nguồn:|Đề xuất: Đề xuất:/,
+        ),
+      ).not.toBeVisible();
     }
     const sources = page
       .locator("footer")
@@ -588,18 +647,16 @@ test("output truncation shows the saved limit without a misleading permission er
   expect(posts).toEqual([]);
 });
 
-test("daily tab reuses the whole analysis screen; switching modes preserves the date and removes period-one duplication", async ({
+test("three period tabs retain selected ranges and switching never creates AI work", async ({
   page,
 }) => {
   const posts = await setup(page, { days: 1 });
-  const daily = page.getByRole("link", { name: "Theo ngày", exact: true });
-  const periodic = page.getByRole("link", {
-    name: "Theo kỳ / báo cáo tuần",
-    exact: true,
-  });
+  const daily = page.getByRole("button", { name: "Ngày", exact: true });
+  const weekly = page.getByRole("button", { name: "Tuần", exact: true });
+  const monthly = page.getByRole("button", { name: "Tháng", exact: true });
   await expect(daily).toHaveAttribute("aria-current", "page");
   await expect(
-    page.getByRole("heading", { name: "Phân tích báo cáo ngày", exact: true }),
+    page.getByRole("heading", { name: "Phân tích AI", exact: true }),
   ).toBeVisible();
   for (const name of [
     "Toàn công ty",
@@ -608,32 +665,16 @@ test("daily tab reuses the whole analysis screen; switching modes preserves the 
     "Báo cáo nguồn",
   ])
     await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
-  await expect(page.locator("#analysis-period")).toHaveValue("1");
-  await expect(page.locator("#analysis-period")).toBeDisabled();
-  await periodic.click();
-  await expect(periodic).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("#analysis-period option[value='1']")).toHaveCount(
-    0,
-  );
-  await expect(page.locator("#analysis-period option[value='7']")).toHaveCount(
-    1,
-  );
-  await expect(page.locator("#analysis-period option[value='30']")).toHaveCount(
-    1,
-  );
-  const filters = page
-    .locator("details")
-    .filter({ has: page.locator("#analysis-period") });
-  if ((await filters.getAttribute("open")) === null)
-    await filters.locator("summary").click();
-  await page.locator("#analysis-period").selectOption("30");
-  await expect(page).toHaveURL(/end=2026-11-01&days=30/);
+  await weekly.click();
+  await expect(weekly).toHaveAttribute("aria-current", "page");
+  await monthly.click();
+  await expect(monthly).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/view=month/);
   await daily.click();
   await expect(daily).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(/view=daily&end=2026-11-01&days=1/);
   await page.goBack();
-  await expect(periodic).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("#analysis-period")).toHaveValue("30");
+  await expect(monthly).toHaveAttribute("aria-current", "page");
   expect(posts).toEqual([]);
 });
 
@@ -646,12 +687,12 @@ test("legacy daily date and saved one-day mail links open the same reader withou
     page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "Theo ngày", exact: true }),
+    page.getByRole("button", { name: "Ngày", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await page.goto("/ai/insights?analysis=41&end=2026-11-01&days=1");
   await page.reload();
   await expect(
-    page.getByRole("link", { name: "Theo ngày", exact: true }),
+    page.getByRole("button", { name: "Ngày", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
@@ -666,7 +707,7 @@ test("a saved run owns its period when a historical link omits or carries the wr
   await page.goto("/ai/insights?analysis=41");
   await expect(page).toHaveURL(/view=daily&analysis=41&end=2026-11-01&days=1/);
   await expect(
-    page.getByRole("link", { name: "Theo ngày", exact: true }),
+    page.getByRole("button", { name: "Ngày", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await page.reload();
   await expect(
@@ -688,7 +729,12 @@ test("manual daily creation uses the one-day engine and does not request a daily
   expect(posts).toEqual([
     {
       path: root,
-      body: { end_date: "2026-11-01", days: 1, department_id: null },
+      body: {
+        end_date: "2026-11-01",
+        days: 1,
+        department_id: null,
+        start_date: "2026-11-01",
+      },
     },
   ]);
 });
@@ -710,7 +756,7 @@ test("selecting a weekly result from shared daily history activates the period t
   await page.getByRole("button", { name: "Xem kết quả", exact: true }).click();
   await expect(page).toHaveURL(/analysis=42&end=2026-11-01&days=7/);
   await expect(
-    page.getByRole("link", { name: "Theo kỳ / báo cáo tuần", exact: true }),
+    page.getByRole("button", { name: "Tuần", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),

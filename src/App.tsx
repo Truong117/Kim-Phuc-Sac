@@ -128,6 +128,10 @@ export default function App() {
                 >
                   <Route path="/reports" element={<ReportHistory />} />
                   <Route
+                    path="/reports/my-summary"
+                    element={<PersonalWeeklyReport />}
+                  />
+                  <Route
                     path="/reports/my-weekly-summary"
                     element={<PersonalWeeklyReport />}
                   />
@@ -246,10 +250,7 @@ export default function App() {
                 <Route
                   element={<AuthorizationRoute navigationKey="settings" />}
                 >
-                  <Route
-                    path="/settings"
-                    element={<ReportHolidays />}
-                  />
+                  <Route path="/settings" element={<ReportHolidays />} />
                 </Route>
               </Route>
             </Route>

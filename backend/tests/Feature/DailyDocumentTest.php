@@ -153,7 +153,8 @@ class DailyDocumentTest extends TestCase
         $id = $this->createDocument($owner, $report);
         $manager = User::factory()->create();
         $m = $this->createMembership($manager);
-        $role = $this->createRole('DAILY_DEPARTMENT_READER');
+        $role = $this->createRole('ADMIN');
+        DB::table('role_permissions')->where('role_id', $role)->delete();
         $this->attachRole($m['membership_id'], $role, true);
         $this->grantPermission($role, $this->createPermission('reports.view'), DataScope::DEPARTMENT->value);
         $this->grantPermission($role, $this->createPermission('ai.insights.view'), DataScope::DEPARTMENT->value);

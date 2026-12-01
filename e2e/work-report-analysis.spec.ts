@@ -106,25 +106,23 @@ test("work-report analysis: create, employees, source item, shared history, relo
   expect(creates).toBe(1);
 
   await page.getByRole("button", { name: "Xem dữ liệu hiện tại" }).click();
-  await page
-    .getByRole("link", { name: "Theo kỳ / báo cáo tuần", exact: true })
-    .click();
   for (const [days, expected] of [
     [7, 2],
     [30, 3],
   ]) {
-    const filters = page
-      .locator("details")
-      .filter({ has: page.locator("#analysis-period") });
-    if ((await filters.getAttribute("open")) === null)
-      await filters.locator("summary").click();
-    await page.locator("#analysis-period").selectOption(String(days));
+    await page.goto(
+      `/ai/insights?view=${days === 7 ? "week" : "month"}&end=2026-11-01&days=${days}`,
+    );
     await expect(
       page.getByRole("button", { name: "Tạo / mở phân tích", exact: true }),
     ).toBeEnabled();
     await page
       .getByRole("button", { name: "Tạo / mở phân tích", exact: true })
       .click();
+    if (days === 30)
+      await page
+        .getByRole("button", { name: "Xác nhận tạo", exact: true })
+        .click();
     await expect(page.getByText(/Hoàn tất · Lần phân tích/)).toBeVisible();
     const runs = await browserRequest(
       page,
