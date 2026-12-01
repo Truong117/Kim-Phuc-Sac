@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function setup(page: Page, manager: boolean) {
+  if (manager) await page.setViewportSize({ width: 1440, height: 1100 });
   await page.clock.setFixedTime(new Date("2026-12-01T04:00:00Z"));
   const requests: {
     path: string;
@@ -106,6 +107,11 @@ async function setup(page: Page, manager: boolean) {
       exact: true,
     }),
   ).toBeVisible();
+  if (manager)
+    await expect(page.locator("main").locator("..")).toHaveCSS(
+      "margin-inline-start",
+      "290px",
+    );
   return requests;
 }
 
@@ -132,11 +138,13 @@ test("manager selects a brown A–B range in one popup without creating AI work"
     .locator('[data-range-date="2026-11-10"]')
     .evaluate((e) => getComputedStyle(e.parentElement!).backgroundColor);
   expect(background).not.toBe("rgba(0, 0, 0, 0)");
+  await dialog.locator('[data-range-date="2026-11-20"]').click();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({
     path: testInfo.outputPath("manager-date-range.png"),
     fullPage: true,
+    animations: "disabled",
   });
-  await dialog.locator('[data-range-date="2026-11-20"]').click();
   await dialog.getByRole("button", { name: "Áp dụng", exact: true }).click();
   await expect(trigger).toContainText("05/11/2026 – 20/11/2026");
   await expect
@@ -224,7 +232,7 @@ test("monthly generation requires explicit confirmation and cancellation stays r
 }) => {
   const requests = await setup(page, true);
   const create = page.getByRole("button", {
-    name: "Tạo phân tích",
+    name: "Tạo / mở phân tích",
     exact: true,
   });
   await create.click();
