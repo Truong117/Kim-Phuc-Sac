@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import KpsDatePicker from "@/components/common/KpsDatePicker";
 import Button from "@/components/ui/button/Button";
+import Select from "@/components/form/Select";
 import { ArrowRightIcon, CalenderIcon } from "@/icons";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import {
@@ -11,6 +12,7 @@ import {
   monthFromDateOnly,
   monthIndex,
   shiftCalendarMonth,
+  type CalendarMonth,
 } from "@/utils/dateOnly";
 import {
   previousReportMonth,
@@ -121,10 +123,49 @@ export default function ReportPeriodPicker({
           end: anchor > hover ? anchor : hover,
         }
       : { start: draft.start, end: draft.end ?? draft.start };
-  const weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+  const firstMonth = monthFromDateOnly(minDate);
+  const lastMonth = monthFromDateOnly(maxDate);
+  const showMonth = (target: CalendarMonth) => {
+    const bounded =
+      monthIndex(target) < monthIndex(firstMonth)
+        ? firstMonth
+        : monthIndex(target) > monthIndex(lastMonth)
+          ? lastMonth
+          : target;
+    setVisible(bounded);
+    const firstDate = dateOnlyFromParts(bounded.year, bounded.month, 1);
+    setFocused(firstDate < minDate ? minDate : firstDate);
+    setHover(null);
+  };
+  const monthOptions = Array.from({ length: 12 }, (_, month) => ({
+    year: visible.year,
+    month,
+  }))
+    .filter(
+      (month) =>
+        monthIndex(month) >= monthIndex(firstMonth) &&
+        monthIndex(month) <= monthIndex(lastMonth),
+    )
+    .map(({ month }) => ({
+      value: String(month),
+      label: t("monthOption", { month: month + 1 }),
+    }));
+  const yearOptions = Array.from(
+    { length: lastMonth.year - firstMonth.year + 1 },
+    (_, offset) => {
+      const year = String(firstMonth.year + offset);
+      return { value: year, label: year };
+    },
+  );
+  const weekdays = Array.from({ length: 7 }, (_, index) =>
+    new Intl.DateTimeFormat("vi-VN", {
+      weekday: "short",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(2026, 0, 5 + index))),
+  );
 
-  const calendar = (offset: number) => {
-    const month = shiftCalendarMonth(visible, offset);
+  const calendar = () => {
+    const month = visible;
     const first = new Date(Date.UTC(month.year, month.month, 1));
     const blanks = (first.getUTCDay() + 6) % 7;
     const length = new Date(
@@ -132,14 +173,13 @@ export default function ReportPeriodPicker({
     ).getUTCDate();
     return (
       <section
-        key={offset}
-        className={offset ? "hidden min-w-0 sm:block" : "min-w-0"}
+        className="min-w-0"
         aria-label={t("calendarMonth", {
           month: month.month + 1,
           year: month.year,
         })}
       >
-        <h3 className="mb-3 text-center text-sm font-medium text-gray-900 dark:text-white">
+        <h3 className="sr-only" aria-live="polite">
           {t("calendarMonth", { month: month.month + 1, year: month.year })}
         </h3>
         <div className="grid grid-cols-7 text-center text-theme-xs text-gray-500 dark:text-gray-400">
@@ -278,7 +318,7 @@ export default function ReportPeriodPicker({
           id={id}
           role="dialog"
           aria-label={t("rangeLabel")}
-          className="relative z-50 mt-2 w-full rounded-xl border border-gray-200 bg-white p-3 shadow-theme-lg sm:absolute sm:start-0 sm:w-160 sm:max-w-[calc(100vw-2rem)] sm:p-4 dark:border-gray-700 dark:bg-gray-900"
+          className="relative z-50 mt-2 w-full rounded-xl border border-gray-200 bg-white p-3 shadow-theme-lg sm:absolute sm:start-0 sm:w-96 sm:max-w-[calc(100vw-2rem)] sm:p-4 dark:border-gray-700 dark:bg-gray-900"
           onMouseLeave={() => setHover(null)}
         >
           <div className="mb-3 flex items-center justify-between">
@@ -329,37 +369,54 @@ export default function ReportPeriodPicker({
               {t("thisMonth")}
             </Button>
           </div>
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <Select
+              aria-label={t("chooseMonth")}
+              placeholder={t("chooseMonth")}
+              value={String(visible.month)}
+              options={monthOptions}
+              onChange={(month) =>
+                showMonth({ ...visible, month: Number(month) })
+              }
+            />
+            <Select
+              aria-label={t("chooseYear")}
+              placeholder={t("chooseYear")}
+              value={String(visible.year)}
+              options={yearOptions}
+              onChange={(year) => showMonth({ ...visible, year: Number(year) })}
+            />
+          </div>
+          <div className="mb-3 flex items-center justify-between gap-2">
             <button
               type="button"
-              className="rounded p-2 text-kps-primary disabled:opacity-30"
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-kps-primary hover:bg-kps-primary/10 focus-visible:outline-2 focus-visible:outline-kps-primary disabled:cursor-not-allowed disabled:opacity-30 dark:border-gray-700 dark:text-sidebar-selected"
               aria-label={t("previousMonth")}
-              disabled={
-                monthIndex(visible) <= monthIndex(monthFromDateOnly(minDate))
-              }
-              onClick={() => setVisible(shiftCalendarMonth(visible, -1))}
+              disabled={monthIndex(visible) <= monthIndex(firstMonth)}
+              onClick={() => showMonth(shiftCalendarMonth(visible, -1))}
             >
-              <ArrowRightIcon className="size-5 rotate-180 rtl:rotate-0" />
+              <ArrowRightIcon
+                className="size-5 rotate-180 fill-current rtl:rotate-0"
+                aria-hidden="true"
+              />
             </button>
             <p className="text-center text-theme-xs text-gray-500 dark:text-gray-400">
               {t(anchor ? "chooseEnd" : "chooseStart")}
             </p>
             <button
               type="button"
-              className="rounded p-2 text-kps-primary disabled:opacity-30"
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-kps-primary hover:bg-kps-primary/10 focus-visible:outline-2 focus-visible:outline-kps-primary disabled:cursor-not-allowed disabled:opacity-30 dark:border-gray-700 dark:text-sidebar-selected"
               aria-label={t("nextMonth")}
-              disabled={
-                monthIndex(visible) >= monthIndex(monthFromDateOnly(maxDate))
-              }
-              onClick={() => setVisible(shiftCalendarMonth(visible, 1))}
+              disabled={monthIndex(visible) >= monthIndex(lastMonth)}
+              onClick={() => showMonth(shiftCalendarMonth(visible, 1))}
             >
-              <ArrowRightIcon className="size-5 rtl:rotate-180" />
+              <ArrowRightIcon
+                className="size-5 fill-current rtl:rotate-180"
+                aria-hidden="true"
+              />
             </button>
           </div>
-          <div className="grid gap-5 sm:grid-cols-2">
-            {calendar(0)}
-            {calendar(1)}
-          </div>
+          {calendar()}
           <p
             role={invalid ? "alert" : "status"}
             className={`my-3 text-theme-xs ${invalid ? "text-error-600 dark:text-error-300" : "text-gray-500 dark:text-gray-400"}`}
@@ -369,6 +426,12 @@ export default function ReportPeriodPicker({
               : selected
                 ? t("selected", { days })
                 : t("chooseEnd")}
+          </p>
+          <p className="mb-3 text-theme-xs leading-5 text-gray-500 dark:text-gray-400">
+            {t("historyRange", {
+              start: formatDateOnly(minDate),
+              end: formatDateOnly(maxDate),
+            })}
           </p>
           <div className="flex items-center justify-end gap-2 border-t border-gray-200 pt-3 dark:border-gray-700">
             <Button

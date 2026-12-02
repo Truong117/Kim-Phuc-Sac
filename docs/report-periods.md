@@ -1,6 +1,6 @@
 # Report period tabs
 
-AI Insights and My Report Summary offer Day, Week and Month tabs. The month picker defaults to the previous calendar month, supports a custom inclusive range of 1–31 days in one popup, and highlights the selected interval in the KPS brown palette. Applying a range reads a preview; only an explicit generation action may enqueue AI. Monthly generation includes a scope/cost confirmation.
+AI Insights and My Report Summary offer Day, Week and Month tabs. The month picker defaults to the previous calendar month, supports a custom inclusive range of 1–31 days in one popup with a single calendar on desktop and mobile, and highlights the selected interval in the KPS brown palette. Applying a range reads a preview; only an explicit generation action may enqueue AI. Monthly generation includes a scope/cost confirmation. Visible previous/next buttons and month/year selectors let users navigate to older months within the permitted history window (365 days by default). Browsing months retains an unfinished range and does not send an API request; Apply reads the chosen dates.
 
 ## Access
 
