@@ -100,9 +100,27 @@ function sampleRun(
     readable?: boolean;
     figures?: boolean;
     days?: 1 | 7 | 30;
+    quantityReview?: boolean;
   } = {},
 ): WorkReportAnalysis {
   const employees = [employee(7, "Nhân viên A"), employee(8, "Nhân viên B")];
+  if (options.quantityReview) {
+    employees[0].work_totals!.push({
+      metric: "Video đã dựng",
+      unit: "video",
+      total: null,
+      status: "needs_confirmation",
+      entries: [
+        {
+          report_id: 71,
+          item_id: 711,
+          quote: "Đã thiết kế 2 ảnh",
+          quantity: 2,
+          basis: "unclear",
+        },
+      ],
+    });
+  }
   if ((options.days ?? 7) === 7) {
     employees[0].weekly_revenue = {
       amount: 2000000,
@@ -231,6 +249,7 @@ async function setup(
     readable?: boolean;
     figures?: boolean;
     days?: 1 | 7 | 30;
+    quantityReview?: boolean;
   } = {},
 ) {
   let run = sampleRun(options);
@@ -762,4 +781,27 @@ test("selecting a weekly result from shared daily history activates the period t
     page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
   ).toBeVisible();
   expect(posts).toEqual([]);
+});
+
+test("manager sees the reason and source of an unconfirmed work quantity", async ({
+  page,
+}) => {
+  const posts = await setup(page, { quantityReview: true });
+  await page.getByRole("tab", { name: "Theo nhân viên", exact: true }).click();
+  const panel = employeePanel(page, "Nhân viên A");
+  await panel.getByText("Cần làm rõ · 2", { exact: true }).click();
+  await expect(
+    panel.getByText(
+      "Chưa rõ đơn vị, phạm vi hoặc đây có phải kết quả riêng. Cần đối chiếu các đầu việc nguồn trước khi chốt tổng.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await panel.getByText("Xem số liệu và căn cứ", { exact: true }).click();
+  await expect(
+    panel.getByRole("link", { name: /Báo cáo #71 · Đầu việc #711/ }).first(),
+  ).toHaveAttribute("href", "/reports/71#work-item-711");
+  await expect(
+    panel.getByText("Số lượng ghi rõ trong báo cáo", { exact: true }),
+  ).toBeVisible();
+  expect(posts).toHaveLength(0);
 });

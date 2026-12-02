@@ -183,6 +183,7 @@ export default function WorkAnalysisEmployees({
                       result={selected.result}
                       sources={sources}
                       totals={selected.work_totals ?? []}
+                      excludeSalesMetrics={Boolean(selected.sales_metrics)}
                       employee
                     />
                   </>

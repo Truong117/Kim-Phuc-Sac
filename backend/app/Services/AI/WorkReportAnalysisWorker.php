@@ -51,6 +51,7 @@ class WorkReportAnalysisWorker
             WorkReportAnalysisOutput::assertExecutable($run->analysis_config);
             $input = $unit->input;
             $weekly = (int) $run->days === 7;
+            $focused = WorkReportAnalysisOutput::isFocused($run->analysis_config);
             if ($unit->unit_key === 'summary') {
                 $parts = $run->units()->where('unit_key', 'like', 'employee:%')->where('status', 'completed')->get();
                 if ($parts->isEmpty()) {
@@ -60,7 +61,7 @@ class WorkReportAnalysisWorker
                     'analysis_stage' => 'company_summary',
                     'review_feedback' => $run->revisionRecord?->review_feedback,
                     'missing_units' => $run->units()->where('unit_key', 'like', 'employee:%')->where('status', 'failed')->count()];
-                if ($weekly) {
+                if ($weekly || $focused) {
                     $input['source_scope'] = $input['missing_units'] === 0 && empty($run->snapshot['daily_coverage']['missing_report_ids'])
                         && ! in_array(false, array_column($input['parts'], 'employee_complete'), true)
                         ? 'complete' : 'partial';
@@ -92,12 +93,15 @@ class WorkReportAnalysisWorker
                     $input['work_inventory'] = WorkReportWeeklyWork::build($allowed);
                 }
                 $input['analysis_stage'] = 'employee_review';
-                if ($weekly) {
+                if ($weekly || $focused) {
                     $input['source_scope'] = $this->coversEmployeeSources($run->snapshot, $input['employee_id'], $allowed) ? 'complete' : 'partial';
                 }
                 unset($input['reports']);
                 unset($input['_reused_from_unit_id']);
             }
+            // Rebind current facts from the immutable snapshot; input text cannot override them.
+            $input = [...$input, ...WorkReportSalesContext::fields($run->snapshot, $run->analysis_config,
+                str_starts_with($unit->unit_key, 'employee:') ? (int) $input['employee_id'] : null)];
             $input = WorkReportEvidence::prepare($input, $allowed);
             $summaryUnit = str_starts_with($unit->unit_key, 'summary');
             $limit = $summaryUnit ? WorkReportExecutionPolicy::summaryInputLimit($run->analysis_config)
@@ -112,7 +116,7 @@ class WorkReportAnalysisWorker
             $stage = 'bind_evidence';
             $response['result'] = WorkReportEvidence::bind($response['result'], $allowed, $input);
             $stage = 'validate_output';
-            WorkReportAnalysisOutput::validate($response['result'], $allowed, true, conciseWeekly: $weekly);
+            WorkReportAnalysisOutput::validate($response['result'], $allowed, true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($run->analysis_config, (int) $run->days));
             if ($summaryUnit && ($response['result']['work_groups'] ?? []) !== []) {
                 throw new \RuntimeException('AI_INVALID_SCHEMA');
             }
@@ -209,12 +213,13 @@ class WorkReportAnalysisWorker
         $snapshot = $run->snapshot;
         $people = array_column($snapshot['employees'], 'name', 'employee_id');
         $weekly = (int) $run->days === 7;
+        $checkCoverage = $weekly || WorkReportAnalysisOutput::isFocused($run->analysis_config);
         $quantities = $reports = [];
         foreach ($parts as $part) {
             $id = $part->input['employee_id'];
             $quantities[$id] ??= [];
             array_push($quantities[$id], ...($part->result['quantity_observations'] ?? []));
-            if ($weekly) {
+            if ($checkCoverage) {
                 $reports[$id] ??= [];
                 array_push($reports[$id], ...$part->input['reports']);
             }
@@ -224,7 +229,7 @@ class WorkReportAnalysisWorker
         $complete = [];
         foreach (array_keys($quantities) as $id) {
             $complete[$id] = ! in_array($id, $failed, true)
-                && (! $weekly || $this->coversEmployeeSources($snapshot, $id, $reports[$id]));
+                && (! $checkCoverage || $this->coversEmployeeSources($snapshot, $id, $reports[$id]));
         }
         $seen = [];
 
@@ -291,6 +296,7 @@ class WorkReportAnalysisWorker
                             $leaves->where('status', 'failed')->count(),
                             WorkReportExecutionPolicy::summaryInputLimit($run->analysis_config),
                             max(1, (int) $run->analysis_config['summary_parts_per_batch']),
+                            WorkReportSalesContext::fields($run->snapshot, $run->analysis_config),
                         );
                         $plannedUnits = $leaves->count() + 1 + (count($plans) > 1 ? count($plans) : 0);
                         if ($plannedUnits > (int) $run->analysis_config['max_units']) {

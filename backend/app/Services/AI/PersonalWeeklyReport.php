@@ -187,7 +187,7 @@ final class PersonalWeeklyReport
             $output = $unit->result;
             try {
                 // Validate against only this user's sources; cross-person evidence fails closed.
-                WorkReportAnalysisOutput::validate($output ?? [], $reports, conciseWeekly: $conciseWeekly);
+                WorkReportAnalysisOutput::validate($output ?? [], $reports, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($run->analysis_config, (int) $run->days));
                 if (! array_key_exists('work_groups', $output)) {
                     throw new RuntimeException('AI_INVALID_SCHEMA');
                 }

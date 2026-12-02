@@ -332,6 +332,8 @@ class PersonalWeeklyReportTest extends TestCase
         foreach (['text', 'action', 'expected_outcome'] as $field) {
             $this->assertStringContainsString($saved['recommendations'][0][$field], $word);
         }
+        $this->assertStringContainsString('Số lượng ghi rõ trong báo cáo', $word);
+        $this->assertStringContainsString('không được coi là 0', $word);
         $this->assertStringNotContainsString('Căn cứ · ', $word);
         $this->assertStringNotContainsString('BÍ MẬT CỦA BOB', $word);
         $this->assertSame($saved, $unit->fresh()->result);
@@ -355,6 +357,12 @@ class PersonalWeeklyReportTest extends TestCase
         $this->assertSame($admin['work_totals'], $mine['work_totals']);
         $this->assertSame([], $admin['weekly_figures']);
         $this->assertSame($admin['weekly_figures'], $mine['weekly_figures']);
+        $word = $this->wordText($this->get('/api/reports/my-weekly-summary/word?end_date=2026-11-07&version='.$this->read($this->alice)->json('data.export_version')));
+        $this->assertStringContainsString('Các ghi nhận có thể chồng lấp', $word);
+        foreach ($mine['work_totals'][0]['entries'] as $entry) {
+            $this->assertStringContainsString('Nguồn báo cáo #'.$entry['report_id'].', đầu việc #'.$entry['item_id'], $word);
+        }
+        $this->assertStringNotContainsString('BÍ MẬT CỦA BOB', $word);
     }
 
     public function test_word_preserves_saved_ai_claims_groups_metrics_and_decisions_in_order(): void
