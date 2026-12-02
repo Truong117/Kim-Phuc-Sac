@@ -4789,6 +4789,10 @@
     "apply": "Áp dụng",
     "cancel": "Hủy",
     "close": "Đóng",
-    "calendarMonth": "Tháng {month} / {year}"
+    "calendarMonth": "Tháng {month} / {year}",
+    "chooseMonth": "Chọn tháng trên lịch",
+    "chooseYear": "Chọn năm trên lịch",
+    "monthOption": "Tháng {month}",
+    "historyRange": "Có thể chọn từ {start} đến {end}."
   }
 }
