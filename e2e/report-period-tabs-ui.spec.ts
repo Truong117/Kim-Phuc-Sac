@@ -126,6 +126,21 @@ test("manager selects a brown A–B range in one popup without creating AI work"
   await expect(trigger).toContainText("01/11/2026 – 30/11/2026");
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Khoảng ngày báo cáo" });
+  await expect(dialog.locator("section")).toHaveCount(1);
+  await expect(
+    dialog.getByRole("combobox", { name: "Chọn tháng trên lịch" }),
+  ).toHaveValue("10");
+  const previous = dialog.getByRole("button", {
+    name: "Tháng trước trên lịch",
+    exact: true,
+  });
+  await expect(previous).toBeVisible();
+  const arrowFill = await previous
+    .locator("svg path")
+    .evaluate((node) => getComputedStyle(node).fill);
+  expect(arrowFill).not.toBe("none");
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox!.width).toBeLessThanOrEqual(385);
   await dialog.locator('[data-range-date="2026-11-05"]').click();
   await expect(
     dialog.getByRole("button", { name: "Áp dụng", exact: true }),
@@ -168,6 +183,9 @@ test("range popup normalizes reversed dates and rejects more than 31 days", asyn
     .getByRole("button", { name: "Tháng trước trên lịch", exact: true })
     .click();
   await dialog.locator('[data-range-date="2026-10-01"]').click();
+  await dialog
+    .getByRole("button", { name: "Tháng sau trên lịch", exact: true })
+    .click();
   await dialog.locator('[data-range-date="2026-11-15"]').click();
   await expect(dialog.getByRole("alert")).toContainText("31 ngày");
   await expect(
@@ -253,4 +271,93 @@ test("monthly generation requires explicit confirmation and cancellation stays r
   await expect
     .poll(() => requests.filter((r) => r.method === "POST").length)
     .toBe(1);
+});
+
+for (const manager of [true, false]) {
+  test(`${manager ? "manager" : "personal mobile"} browses older months and keeps a cross-month range without generating AI`, async ({
+    page,
+  }, testInfo) => {
+    if (!manager) await page.setViewportSize({ width: 390, height: 844 });
+    const requests = await setup(page, manager);
+    await page.getByRole("button", { name: /Khoảng ngày báo cáo:/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Khoảng ngày báo cáo" });
+    const month = dialog.getByRole("combobox", {
+      name: "Chọn tháng trên lịch",
+    });
+    const reads = () =>
+      requests.filter(
+        (r) =>
+          r.path.endsWith("/preview") || r.path === "/api/reports/my-summary",
+      );
+    const before = reads().length;
+    await month.selectOption("7");
+    await expect(dialog.locator("section")).toHaveCount(1);
+    await expect(
+      dialog.locator('[data-range-date="2026-08-20"]'),
+    ).toBeVisible();
+    await dialog.locator('[data-range-date="2026-08-20"]').click();
+    await dialog
+      .getByRole("button", { name: "Tháng sau trên lịch", exact: true })
+      .click();
+    await expect(month).toHaveValue("8");
+    await dialog.locator('[data-range-date="2026-09-10"]').hover();
+    await expect(
+      dialog.locator('[data-range-date="2026-09-01"]'),
+    ).toHaveAttribute("aria-pressed", "true");
+    await dialog.locator('[data-range-date="2026-09-10"]').click();
+    await expect(dialog.getByRole("status")).toContainText("22 ngày");
+    expect(reads()).toHaveLength(before);
+    await page.screenshot({
+      path: testInfo.outputPath(
+        manager
+          ? "single-calendar-manager.png"
+          : "single-calendar-personal-mobile.png",
+      ),
+      fullPage: true,
+      animations: "disabled",
+    });
+    await dialog.getByRole("button", { name: "Áp dụng", exact: true }).click();
+    await expect.poll(() => reads().at(-1)?.start).toBe("2026-08-20");
+    expect(reads().at(-1)?.end).toBe("2026-09-10");
+    expect(requests.every((r) => r.method === "GET")).toBe(true);
+  });
+}
+
+test("month and year navigation keeps the full permitted history and disables future dates", async ({
+  page,
+}) => {
+  const requests = await setup(page, true);
+  await page.getByRole("button", { name: /Khoảng ngày báo cáo:/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Khoảng ngày báo cáo" });
+  const month = dialog.getByRole("combobox", { name: "Chọn tháng trên lịch" });
+  const year = dialog.getByRole("combobox", { name: "Chọn năm trên lịch" });
+  await year.selectOption("2025");
+  await expect(month).toHaveValue("11");
+  await expect(dialog.locator('[data-range-date="2025-12-01"]')).toBeEnabled();
+  await expect(
+    dialog.getByRole("button", { name: "Tháng trước trên lịch", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    year.getByRole("option", { name: "2024", exact: true }),
+  ).toHaveCount(0);
+  await expect(dialog).toContainText("01/12/2025");
+  await expect(dialog).toContainText("01/12/2026");
+  await year.selectOption("2026");
+  await expect(
+    dialog.getByRole("button", { name: "Tháng sau trên lịch", exact: true }),
+  ).toBeDisabled();
+  await expect(dialog.locator('[data-range-date="2026-12-02"]')).toBeDisabled();
+  await dialog
+    .getByRole("button", { name: "Tháng trước trên lịch", exact: true })
+    .click();
+  await expect(month).toHaveValue("10");
+  await dialog.locator('[data-range-date="2026-11-01"]').focus();
+  await expect(
+    dialog.locator('[data-range-date="2026-11-01"]'),
+  ).toHaveAttribute("tabindex", "0");
+  await dialog.getByRole("button", { name: "Hủy", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /Khoảng ngày báo cáo:/ }),
+  ).toContainText("01/11/2026 – 30/11/2026");
+  expect(requests.every((r) => r.method === "GET")).toBe(true);
 });
