@@ -24,6 +24,9 @@ final class WeeklyReportWord
             if ($context !== null) {
                 $body .= $this->p($context);
             }
+            if (isset($company['sales_metrics'])) {
+                $body .= $this->salesMetrics($company['sales_metrics']);
+            }
             $result = $company['result'] ?? [];
             $body .= $this->claimSection('1. Kết quả trong kỳ', [...($result['overview'] ?? []), ...($result['highlights'] ?? [])], 'Chưa có kết quả được tổng hợp trong bản này.')
                 .$this->claimSection('2. Công việc đang tiếp tục', $result['ongoing'] ?? [], 'Chưa ghi nhận công việc đang tiếp tục trong bản này.')
@@ -39,7 +42,9 @@ final class WeeklyReportWord
             if ($person['department_name'] ?? null) {
                 $body .= $this->p($person['department_name']);
             }
-            if (isset($person['weekly_revenue'])) {
+            if (isset($person['sales_metrics'])) {
+                $body .= $this->salesMetrics($person['sales_metrics']);
+            } elseif (isset($person['weekly_revenue'])) {
                 $body .= $this->p('Doanh thu cá nhân trong tuần', 'H2').$this->p($person['weekly_revenue']['display']);
             }
             if (($person['status'] ?? null) !== 'completed') {
@@ -78,6 +83,42 @@ final class WeeklyReportWord
             @unlink($path);
             throw $e;
         }
+    }
+
+    private function isSalesMetric(string $label): bool
+    {
+        return preg_match('/^(?:tổng\s+)?(?:doanh\s*(?:thu|số)|(?:số(?:\s*lượng)?\s*)?(?:sản phẩm|sp|hàng)\s+(?:đã\s+)?bán|(?:đã\s+)?bán\s+(?:được|ra|hàng|sản phẩm|sp)|tiêu thụ)/iu', trim($label)) === 1;
+    }
+
+    private function salesNumber(string $value): string
+    {
+        [$whole, $fraction] = array_pad(explode('.', $value, 2), 2, '');
+        $whole = preg_replace('/\B(?=(\d{3})+(?!\d))/', '.', $whole);
+
+        return $whole.($fraction === '' ? '' : ','.$fraction);
+    }
+
+    private function salesMetrics(array $sales): string
+    {
+        $xml = $this->p('Số liệu bán hàng từ báo cáo', 'H2');
+        $xml .= $this->p('Tính trực tiếp từ '.$sales['report_count'].' báo cáo đã chốt của bản này. Số không được báo cáo không được coi là 0.');
+        foreach (['revenue' => 'Tổng doanh thu đã báo cáo', 'quantity' => 'Tổng số lượng đã bán'] as $key => $label) {
+            $metric = $sales[$key];
+            $value = $metric['status'] === 'confirmed' && $metric['value'] !== null
+                ? $this->salesNumber($metric['value']).' '.($key === 'revenue' ? 'đồng' : $metric['unit'])
+                : ($metric['status'] === 'not_reported' ? 'Chưa có số liệu' : 'Chưa đủ căn cứ để chốt tổng');
+            $xml .= $this->p($label.': '.$value);
+            $xml .= $this->p('Có số liệu trong '.$metric['source_report_count'].'/'.$sales['report_count'].' báo cáo nguồn.');
+            if ($key === 'quantity' && $metric['status'] !== 'confirmed' && $metric['breakdown']) {
+                $xml .= $this->p('Số đã xác định theo từng đơn vị, chưa cộng gộp: '.implode('; ', array_map(
+                    fn ($row) => $this->salesNumber($row['value']).' '.$row['unit'], $metric['breakdown'])));
+            }
+            foreach ($metric['issues'] as $issue) {
+                $xml .= $this->p('Cần đối chiếu báo cáo #'.$issue['report_id'].' ngày '.$issue['date'].': '.$issue['quote']);
+            }
+        }
+
+        return $xml;
     }
 
     private function fillPart(ZipArchive $zip, string $part, string $marker, string $replacement): void
@@ -138,6 +179,9 @@ final class WeeklyReportWord
         }
         $rows = $unclear = [];
         foreach ($person['work_totals'] ?? [] as $metric) {
+            if (isset($person['sales_metrics']) && $this->isSalesMetric($metric['metric'])) {
+                continue;
+            }
             $value = $metric['total'] ?? null;
             if (($metric['status'] ?? null) !== 'confirmed' || ! is_numeric($value) || ! is_finite((float) $value) || $value < 0) {
                 $unclear[] = $metric;
@@ -150,6 +194,9 @@ final class WeeklyReportWord
             }
         }
         foreach ($person['weekly_figures'] ?? [] as $figure) {
+            if (isset($person['sales_metrics']) && $this->isSalesMetric($figure['label'])) {
+                continue;
+            }
             $rows[] = [$this->p($figure['label']), $this->p($figure['text'])];
         }
         $xml .= $this->quantityTable($rows, isset($person['weekly_figures']));

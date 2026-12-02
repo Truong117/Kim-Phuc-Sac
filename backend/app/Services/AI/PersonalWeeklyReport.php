@@ -62,7 +62,7 @@ final class PersonalWeeklyReport
         $current = $this->reports->queryFor($viewer)->where('daily_reports.user_id', $viewer->id)
             ->whereBetween('daily_reports.report_date', [$period['start_date'], $endDate])
             ->whereNotNull('daily_reports.locked_at')->where('daily_reports.locked_at', '<=', $now->utc())
-            ->orderBy('daily_reports.id')->get();
+            ->orderBy('daily_reports.id')->with('items')->get();
         $scope = ['organization_id' => (int) $member->organization_id, 'restrictions' => [['organization', (int) $member->organization_id]]];
         $query = $this->companyAnalyses($scope, $days)->whereDate('end_date', $endDate)->whereDate('start_date', $period['start_date']);
         $cycleId = ReportAutomationCycle::query()->where('organization_id', $member->organization_id)
@@ -110,7 +110,12 @@ final class PersonalWeeklyReport
 
         return ['period' => $period, 'status' => $current->isEmpty() ? 'no_data' : 'not_analyzed',
             'employee' => null, 'source_reports' => [], 'source_changed' => false, 'updating' => false,
-            'captured_at' => null, 'is_mock' => false];
+            'captured_at' => null, 'is_mock' => false,
+            'sales_metrics' => ReportedSalesTotals::calculate($current->map(fn ($r) => [
+                'report_id' => (int) $r->id, 'employee_id' => (int) $viewer->id, 'date' => $r->report_date->toDateString(),
+                'items' => $r->items->map(fn ($i) => ['item_id' => (int) $i->id, 'content' => $i->content,
+                    'result' => $i->result, 'note' => $i->note])->all(),
+            ])->all(), $period)['total']];
     }
 
     /** Only period metadata for company analyses that contain this user's authorized sources. */
@@ -213,9 +218,12 @@ final class PersonalWeeklyReport
         $status = $reports === [] ? 'no_data' : ($total > 0 && $done === $total ? 'completed'
             : ($running ? 'running' : ($done > 0 ? 'partial' : ($total > 0 ? 'failed' : 'not_analyzed'))));
 
+        $sales = ReportedSalesTotals::calculate($reports, $period)['total'];
+
         return ['period' => $period, 'status' => $status, '_concise_weekly' => $conciseWeekly, 'source_changed' => false, 'updating' => false,
+            'sales_metrics' => $sales,
             'captured_at' => $run->captured_at->toIso8601String(), 'is_mock' => ($run->analysis_config['driver'] ?? null) === 'fake',
-            'employee' => ['employee_id' => (int) $viewer->id, 'name' => $viewer->name, 'department_name' => null,
+            'employee' => ['sales_metrics' => $sales, 'employee_id' => (int) $viewer->id, 'name' => $viewer->name, 'department_name' => null,
                 'status' => $status, 'completed_units' => $done, 'total_units' => $total, 'failed_units' => $failed,
                 'source_report_ids' => array_column($reports, 'report_id'), 'result' => $done > 0 ? $result : null,
                 'work_groups' => $groups, 'work_totals' => WorkReportWorkTotals::totals($quantities),

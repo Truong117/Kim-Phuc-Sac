@@ -1,3 +1,4 @@
+import { isReportedSalesMetric } from "@/utils/reportSales";
 import { useTranslation } from "react-i18next";
 import type {
   GroupedWork,
@@ -13,16 +14,22 @@ export default function WorkAnalysisWeeklyWork({
   figures,
   partial,
   weekly = false,
+  excludeSalesMetrics = false,
 }: {
   groups: GroupedWork[];
   totals: WorkTotal[];
   figures?: WeeklyFigure[];
   partial: boolean;
   weekly?: boolean;
+  excludeSalesMetrics?: boolean;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "workReportAnalysis" });
+  const visibleFigures = figures?.filter(
+    (figure) => !excludeSalesMetrics || !isReportedSalesMetric(figure.label),
+  );
   const confirmed = totals.filter(
     (total) =>
+      (!excludeSalesMetrics || !isReportedSalesMetric(total.metric)) &&
       total.status === "confirmed" &&
       total.total !== null &&
       Number.isFinite(total.total) &&
@@ -57,12 +64,12 @@ export default function WorkAnalysisWeeklyWork({
           {t("reader.noGroups")}
         </p>
       )}
-      {figures && figures.length > 0 && (
+      {visibleFigures && visibleFigures.length > 0 && (
         <dl
           aria-label={t("weeklyWork.totals")}
           className="divide-y divide-brand-100 rounded-lg bg-brand-50 px-4 dark:divide-brand-900 dark:bg-brand-500/10"
         >
-          {figures.map((figure, index) => (
+          {visibleFigures.map((figure, index) => (
             <div
               key={index}
               className="grid gap-1 py-2 text-sm leading-6 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4"

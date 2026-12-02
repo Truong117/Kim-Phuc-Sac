@@ -4794,5 +4794,35 @@
     "chooseYear": "Chọn năm trên lịch",
     "monthOption": "Tháng {month}",
     "historyRange": "Có thể chọn từ {start} đến {end}."
+  },
+  "reportedSales": {
+    "companyTitle": "Số liệu bán hàng trong phạm vi đang xem",
+    "personalTitle": "Số liệu bán hàng của tôi",
+    "employeeTitle": "Số liệu bán hàng của nhân viên",
+    "basis": "Tính trực tiếp từ {count} báo cáo đã chốt của bản đang xem, không lấy số tổng do AI viết.",
+    "revenue": "Tổng doanh thu đã báo cáo",
+    "quantity": "Tổng số lượng đã bán",
+    "vnd": "đồng",
+    "coverage": "Có số liệu trong {count}/{total} báo cáo nguồn.",
+    "unknown": "Báo cáo không nêu số liệu không được coi là 0. Quà tặng không cộng vào hàng bán. Đây là số nhân viên báo cáo; chưa phải dữ liệu đối soát đơn hàng.",
+    "byUnit": "Số đã xác định theo từng đơn vị, chưa cộng gộp:",
+    "review": "Cần đối chiếu {count} nguồn",
+    "source": "Báo cáo #{id} · {date}",
+    "status": {
+      "confirmed": "Đã tính từ nguồn",
+      "needs_confirmation": "Chưa đủ căn cứ để chốt tổng",
+      "not_reported": "Chưa có số liệu"
+    },
+    "reasons": {
+      "product_quantity": "Có tên sản phẩm nhưng chưa ghi đủ số lượng; không mặc định mỗi tên là một sản phẩm.",
+      "number": "Số tiền hoặc số lượng chưa rõ, không hợp lệ hoặc có nhiều cách hiểu.",
+      "currency": "Có ngoại tệ; chưa có căn cứ quy đổi sang VND.",
+      "cumulative": "Có số lũy kế, số tổng nhiều ngày hoặc số nhắc lại; chưa xác định phần phát sinh.",
+      "scope": "Có hoàn/trả/hủy hoặc số của phạm vi khác; cần xác nhận số thuộc người và kỳ này.",
+      "date": "Ngày trong nội dung không khớp ngày của báo cáo.",
+      "duplicate_order": "Mã đơn xuất hiện ở nhiều đầu việc hoặc báo cáo; chưa cộng để tránh trùng.",
+      "conflicting_totals": "Các số trong ngày chưa tách rõ phần phát sinh và số tổng, hoặc không khớp nhau.",
+      "mixed_units": "Các đơn vị bán khác nhau, chưa có căn cứ quy đổi để cộng chung."
+    }
   }
 }

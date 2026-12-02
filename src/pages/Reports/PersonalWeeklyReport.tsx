@@ -1,3 +1,4 @@
+import ReportedSalesFigures from "@/components/reports/ReportedSalesFigures";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -325,6 +326,10 @@ function WeeklyResult({
               })}
             </p>
           )}
+          <ReportedSalesFigures
+            totals={report.sales_metrics ?? report.employee?.sales_metrics}
+            scope="personal"
+          />
           <PersonalWeeklyReportContent report={report} />
         </div>
       )}
