@@ -15,7 +15,9 @@ export default function PersonalWeeklyReportContent({
   if (!employee) return null;
   return (
     <div className="space-y-6">
-      <WeeklyRevenueFigure revenue={employee.weekly_revenue} />
+      {!(report.sales_metrics ?? employee.sales_metrics) && (
+        <WeeklyRevenueFigure revenue={employee.weekly_revenue} />
+      )}
       {report.status === "completed" && report.export_version && (
         <WeeklyWordExport
           key={report.export_version}
@@ -31,6 +33,9 @@ export default function PersonalWeeklyReportContent({
         <>
           <WorkAnalysisWeeklyWork
             weekly={report.period.days === 7}
+            excludeSalesMetrics={Boolean(
+              report.sales_metrics ?? employee.sales_metrics,
+            )}
             groups={employee.work_groups ?? []}
             figures={employee.weekly_figures}
             totals={employee.work_totals ?? []}

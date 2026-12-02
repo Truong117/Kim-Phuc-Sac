@@ -45,6 +45,7 @@ class WorkReportAnalysisService
         $latest = (clone $query)->latest('id')->first();
         $run = (clone $query)->whereIn('status', ['completed', 'partial'])->latest('id')->first() ?? $latest;
         $inventories = $this->employeeInventories($snapshot);
+        $sales = ReportedSalesTotals::calculate($snapshot['reports'], $snapshot['period']);
 
         return [
             'enabled' => (bool) config('work_report_ai.enabled'),
@@ -52,7 +53,9 @@ class WorkReportAnalysisService
             'departments' => $this->sources->departments($viewer),
             'max_days_back' => (int) config('work_report_ai.max_days_back'),
             'work_counts' => $snapshot['work_counts'],
-            'employees' => array_map(fn ($e) => [...$e, 'work_inventory' => $inventories[$e['employee_id']] ?? []], $snapshot['employees']),
+            'sales_metrics' => $sales['total'],
+            'employees' => array_map(fn ($e) => [...$e, 'work_inventory' => $inventories[$e['employee_id']] ?? [],
+                'sales_metrics' => $sales['employees'][$e['employee_id']] ?? ReportedSalesTotals::calculate([], $snapshot['period'])['total']], $snapshot['employees']),
             'daily_coverage' => $snapshot['daily_coverage'] ?? null,
             'source_reports' => $this->sourcePayloads($snapshot),
             'run' => $run === null ? null : $this->payload($viewer, $this->show($viewer, (int) $run->id), $capture['source_hash']),
@@ -323,6 +326,7 @@ class WorkReportAnalysisService
                 $currentHash = null;
             }
         }
+        $sales = $includeContent ? ReportedSalesTotals::calculate($snapshot['reports'], $snapshot['period']) : null;
         $allUnits = $run->units;
         $inventories = $includeContent ? $this->employeeInventories($snapshot) : [];
         $units = $this->activeUnits($run, $allUnits);
@@ -341,6 +345,7 @@ class WorkReportAnalysisService
                 }
             }
             $employees[] = [...$employee,
+                ...($includeContent ? ['sales_metrics' => $sales['employees'][$employee['employee_id']] ?? ReportedSalesTotals::calculate([], $snapshot['period'])['total']] : []),
                 'work_inventory' => $inventories[$employee['employee_id']] ?? [],
                 'work_groups' => array_merge(...$done->map(fn ($u) => $u->result['work_groups'] ?? [])->values()->all()),
                 'work_totals' => WorkReportWorkTotals::totals($quantities),
@@ -390,6 +395,7 @@ class WorkReportAnalysisService
             'prompt_version' => $run->analysis_config['prompt_version'], 'schema_version' => $run->analysis_config['schema_version'],
             'work_counts' => $snapshot['work_counts'], 'progress' => ['finished' => $terminal->count(), 'total' => $units->count()],
             'result' => $result, 'employees' => $includeContent ? $employees : [], ...$weeklyFields,
+            ...($includeContent ? ['sales_metrics' => $sales['total']] : []),
             'daily_coverage' => $snapshot['daily_coverage'] ?? null,
             'source_reports' => $includeContent ? $this->sourcePayloads($snapshot) : [],
             'errors' => $units->where('status', 'failed')->map(fn ($u) => ['unit_key' => $u->unit_key, 'code' => $u->error_code,

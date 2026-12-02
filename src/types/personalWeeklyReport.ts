@@ -1,3 +1,4 @@
+import type { ReportedSalesTotals } from "./reportedSales";
 import type {
   AnalysisEmployee,
   AnalysisSource,
@@ -5,6 +6,7 @@ import type {
 } from "./workReportAnalysis";
 
 export interface PersonalWeeklyReport {
+  sales_metrics?: ReportedSalesTotals;
   export_version?: string;
   period: WorkReportAnalysis["period"];
   status: AnalysisEmployee["status"];
