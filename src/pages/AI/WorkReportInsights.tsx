@@ -1,3 +1,4 @@
+import ReportedSalesFigures from "@/components/reports/ReportedSalesFigures";
 import { Modal } from "@/components/ui/modal";
 import { useModal } from "@/hooks/useModal";
 import WeeklyWordExport from "@/components/reports/WeeklyWordExport";
@@ -506,6 +507,12 @@ function PeriodWorkReportInsights() {
               </section>
             )}
           </>
+        )}
+        {!loading && (
+          <ReportedSalesFigures
+            totals={run?.sales_metrics ?? preview?.sales_metrics}
+            scope="company"
+          />
         )}
         <ComponentCard title={t("analysisTitle")}>
           <div

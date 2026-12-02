@@ -1,3 +1,4 @@
+import ReportedSalesFigures from "@/components/reports/ReportedSalesFigures";
 import WeeklyRevenueFigure from "@/components/reports/WeeklyRevenueFigure";
 import WeeklyWordExport from "@/components/reports/WeeklyWordExport";
 import { useId, useState } from "react";
@@ -137,7 +138,11 @@ export default function WorkAnalysisEmployees({
                 </span>
               </div>
               <div key={selected.employee_id} className="space-y-6">
-                <WeeklyRevenueFigure revenue={selected.weekly_revenue} />
+                {selected.sales_metrics ? (
+                  <ReportedSalesFigures totals={selected.sales_metrics} />
+                ) : (
+                  <WeeklyRevenueFigure revenue={selected.weekly_revenue} />
+                )}
                 {exportRun && selected.status === "completed" && (
                   <WeeklyWordExport
                     key={exportRun.id}
@@ -167,6 +172,7 @@ export default function WorkAnalysisEmployees({
                   <>
                     <WorkAnalysisWeeklyWork
                       weekly={weekly}
+                      excludeSalesMetrics={Boolean(selected.sales_metrics)}
                       groups={selected.work_groups ?? []}
                       figures={selected.weekly_figures}
                       totals={selected.work_totals ?? []}

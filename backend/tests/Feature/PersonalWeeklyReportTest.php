@@ -140,13 +140,13 @@ class PersonalWeeklyReportTest extends TestCase
             $this->app['auth']->forgetGuards();
             $this->actingAs($viewer, 'web');
             $full = $this->wordText($this->get($base.'/word?mode=full'));
-            $this->assertStringNotContainsString('2.500.000 đồng', $full);
+            $this->assertStringContainsString('Tổng doanh thu đã báo cáo: 2.500.000 đồng', $full);
             $this->assertStringContainsString('2.000.000 đồng', $full);
             $one = $this->wordText($this->get($base.'/word?mode=employee&employee_id='.$this->alice->id));
             $this->assertStringContainsString('2.000.000 đồng', $one);
             $this->assertStringNotContainsString('BÍ MẬT CỦA BOB', $one);
             $summary = $this->wordText($this->get($base.'/word?mode=summary'));
-            $this->assertStringNotContainsString('2.500.000 đồng', $summary);
+            $this->assertStringContainsString('Tổng doanh thu đã báo cáo: 2.500.000 đồng', $summary);
             $this->assertStringNotContainsString('Doanh thu cá nhân trong tuần', $summary);
             $this->assertStringNotContainsString('Báo cáo tuần của ', $summary);
             $this->getJson($base.'/word?mode=employee&employee_id=999999')->assertNotFound();

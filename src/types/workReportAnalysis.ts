@@ -1,3 +1,4 @@
+import type { ReportedSalesTotals } from "./reportedSales";
 import type { AiWorkCounts } from "./aiDailyReport";
 
 export const analysisSections = [
@@ -71,6 +72,7 @@ export interface WeeklyRevenue {
 }
 
 export interface AnalysisEmployee {
+  sales_metrics?: ReportedSalesTotals;
   weekly_revenue?: WeeklyRevenue;
   weekly_figures?: WeeklyFigure[];
   employee_id: number;
@@ -94,6 +96,7 @@ export interface DailyCoverage {
   missing_report_ids: number[];
 }
 export interface WorkReportAnalysis {
+  sales_metrics?: ReportedSalesTotals;
   can_export_word?: boolean;
   daily_coverage?: DailyCoverage | null;
   id: number;
@@ -146,6 +149,7 @@ export interface AnalysisFilters {
   department_id: number | null;
 }
 export interface AnalysisPreview {
+  sales_metrics?: ReportedSalesTotals;
   daily_coverage?: DailyCoverage | null;
   enabled: boolean;
   mode: string;
@@ -155,7 +159,10 @@ export interface AnalysisPreview {
   employees: (Pick<
     AnalysisEmployee,
     "employee_id" | "name" | "department_name"
-  > & { work_inventory?: WeeklyWorkGroup[] })[];
+  > & {
+    work_inventory?: WeeklyWorkGroup[];
+    sales_metrics?: ReportedSalesTotals;
+  })[];
   source_reports: AnalysisSource[];
   run: WorkReportAnalysis | null;
   latest_attempt: { id: number; status: WorkReportAnalysis["status"] } | null;
