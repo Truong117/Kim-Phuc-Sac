@@ -24,6 +24,7 @@ class NavigationController extends Controller
         'orders' => 'orders.view',
         'ai.dashboard' => 'ai.dashboard.view',
         'ai.insights' => 'ai.insights.view',
+        'ai.costs' => 'ai.insights.view',
         'ai.assistant' => 'ai.assistant.use',
         'employees' => 'users.view',
         'integrations' => 'integrations.view',
@@ -49,6 +50,10 @@ class NavigationController extends Controller
             if ($navigationKey === 'ai.insights') {
                 $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
                     && $authorization->allows($user, 'reports.view');
+            }
+            if ($navigationKey === 'ai.costs') {
+                $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
+                    && in_array($authorization->scopeFor($user, 'reports.view'), [DataScope::ORGANIZATION, DataScope::ALL], true);
             }
             if ($navigationKey === 'weekly-plans') {
                 $isAllowed = $isAllowed && in_array(

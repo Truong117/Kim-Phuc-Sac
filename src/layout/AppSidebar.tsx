@@ -136,6 +136,12 @@ const navGroups: NavGroup[] = [
         path: "/ai/insights",
       },
       {
+        navigationKey: "ai.costs",
+        nameKey: "aiCosts",
+        icon: <GridIcon fontSize={24} />,
+        path: "/ai/costs",
+      },
+      {
         navigationKey: "ai.assistant",
         nameKey: "aiAssistant",
         icon: <ChatIcon fontSize={24} />,

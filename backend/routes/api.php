@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AI\AiCostController;
 use App\Http\Controllers\AI\AiDailyReportController;
 use App\Http\Controllers\AI\AiExecutiveDashboardController;
 use App\Http\Controllers\AI\DailyDocumentController;
@@ -382,6 +383,9 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
             ->whereNumber('id')->whereNumber('suggestionId')
             ->middleware('permission:weekly_plans.manage_draft,organization');
     });
+
+    Route::get('/ai/costs', AiCostController::class)
+        ->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view,organization']);
 
     Route::get('/ai/executive-dashboard', AiExecutiveDashboardController::class)
         ->middleware([
