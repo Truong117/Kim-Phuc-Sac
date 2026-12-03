@@ -70,6 +70,23 @@ function response(url: URL, empty: boolean): AiCostData {
   };
 }
 
+async function chooseCostDate(
+  page: Page,
+  field: "Từ ngày" | "Đến ngày",
+  date: string,
+) {
+  await page.getByRole("button", { name: new RegExp(`^${field}:`) }).click();
+  const calendar = page.getByRole("dialog", { name: field, exact: true });
+  await calendar
+    .getByRole("combobox", { name: /^Chọn năm/ })
+    .selectOption(date.slice(0, 4));
+  await calendar
+    .getByRole("combobox", { name: /^Chọn tháng/ })
+    .selectOption(String(Number(date.slice(5, 7)) - 1));
+  await calendar.locator(`[data-calendar-date="${date}"]`).click();
+  await expect(calendar).toHaveCount(0);
+}
+
 async function setup(page: Page, allowed = true) {
   await page.clock.install({ time: new Date("2026-12-02T18:30:00Z") });
   const calls: { url: URL; method: string }[] = [];
@@ -142,8 +159,8 @@ test("cost dashboard reads metadata with VN default dates, refresh and filters o
   expect(calls.length).toBe(count + 1);
   await page.clock.fastForward(120000);
   expect(calls.length).toBe(count + 1);
-  await page.getByLabel("Từ ngày", { exact: true }).fill("2025-01-01");
-  await page.getByLabel("Đến ngày", { exact: true }).fill("2025-01-31");
+  await chooseCostDate(page, "Từ ngày", "2025-01-01");
+  await chooseCostDate(page, "Đến ngày", "2025-01-31");
   await page
     .getByLabel("Chức năng", { exact: true })
     .selectOption("daily_report_document");
@@ -178,7 +195,7 @@ test("cost list pages without changing totals and excessive date ranges do not r
     .boundingBox();
   expect(panel!.x).toBeGreaterThan(290);
   const count = calls.length;
-  await page.getByLabel("Từ ngày", { exact: true }).fill("2026-08-01");
+  await chooseCostDate(page, "Từ ngày", "2026-08-01");
   await page.getByRole("button", { name: "Áp dụng", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("tối đa 93 ngày");
   expect(calls.length).toBe(count);
@@ -247,4 +264,105 @@ test("cost page fits mobile and remains readable in dark mode", async ({
   await expect(
     page.getByRole("button", { name: "Áp dụng", exact: true }),
   ).toBeVisible();
+});
+
+test("cost controls use KPS brown for text, primary, hover and calendar with no implicit fetch", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { calls } = await setup(page);
+  const apply = page.getByRole("button", { name: "Áp dụng", exact: true });
+  await expect(page.getByTestId("cost-estimated")).toBeVisible();
+  await expect(apply).toHaveCSS("background-color", "rgb(139, 99, 58)");
+  await expect(
+    page.getByText(
+      "Tải lại và lọc dữ liệu không gọi model, không phát sinh phí token OpenAI.",
+      { exact: true },
+    ),
+  ).toHaveCSS("color", "rgb(139, 99, 58)");
+  await apply.hover();
+  await expect(apply).toHaveCSS("background-color", "rgb(111, 78, 47)");
+  const count = calls.length;
+  const from = page.getByRole("button", {
+    name: "Từ ngày: 01/12/2026",
+    exact: true,
+  });
+  await from.click();
+  const calendar = page.getByRole("dialog", { name: "Từ ngày", exact: true });
+  await expect(calendar.locator('[data-calendar-date="2026-12-01"]')).toHaveCSS(
+    "background-color",
+    "rgb(139, 99, 58)",
+  );
+  await expect(
+    calendar.locator('[data-calendar-date="2026-12-04"]'),
+  ).toBeDisabled();
+  const bounds = await calendar.boundingBox();
+  expect(bounds!.x).toBeGreaterThan(290);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1280);
+  await page.screenshot({
+    path: testInfo.outputPath("ai-costs-calendar.png"),
+    fullPage: false,
+    animations: "disabled",
+  });
+  await calendar.press("Escape");
+  await expect(calendar).toHaveCount(0);
+  await expect(from).toBeFocused();
+  await page
+    .getByRole("button", { name: "Đến ngày: 03/12/2026", exact: true })
+    .click();
+  const toCalendar = page.getByRole("dialog", {
+    name: "Đến ngày",
+    exact: true,
+  });
+  await expect(
+    toCalendar.getByRole("button", { name: /^Tháng trước/ }),
+  ).toBeDisabled();
+  await expect(
+    toCalendar.locator('[data-calendar-date="2026-12-04"]'),
+  ).toBeDisabled();
+  await toCalendar.locator('[data-calendar-date="2026-12-02"]').click();
+  await expect(
+    page.getByRole("button", { name: "Đến ngày: 02/12/2026", exact: true }),
+  ).toBeVisible();
+  expect(calls.length).toBe(count);
+  await apply.click();
+  await expect(page.getByTestId("cost-estimated")).toBeVisible();
+  expect(calls.at(-1)!.url.searchParams.get("end_date")).toBe("2026-12-02");
+});
+
+test("shared calendar fits mobile and dark mode and selection waits for Apply", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { calls } = await setup(page);
+  await expect(page.getByTestId("cost-estimated")).toBeVisible();
+  const count = calls.length;
+  await page
+    .getByRole("button", { name: "Từ ngày: 01/12/2026", exact: true })
+    .click();
+  const calendar = page.getByRole("dialog", { name: "Từ ngày", exact: true });
+  const bounds = await calendar.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: testInfo.outputPath("ai-costs-calendar-mobile.png"),
+    fullPage: false,
+    animations: "disabled",
+  });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.screenshot({
+    path: testInfo.outputPath("ai-costs-calendar-dark.png"),
+    fullPage: false,
+    animations: "disabled",
+  });
+  await calendar.locator('[data-calendar-date="2026-12-02"]').click();
+  await expect(
+    page.getByRole("button", { name: "Từ ngày: 02/12/2026", exact: true }),
+  ).toBeVisible();
+  expect(calls.length).toBe(count);
 });

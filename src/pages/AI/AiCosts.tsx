@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import PageMeta from "@/components/common/PageMeta";
 import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import ComponentCard from "@/components/common/ComponentCard";
-import Input from "@/components/form/input/InputField";
+import KpsDatePicker from "@/components/common/KpsDatePicker";
 import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import Button from "@/components/ui/button/Button";
@@ -49,10 +49,10 @@ export default function AiCosts() {
         description={t("subtitle")}
       />
       <PageBreadCrumb pageTitle={t("title")} headingLevel={1} />
-      <div className="space-y-6 pb-8">
+      <div className="space-y-6 pb-8 kps-ai-theme">
         <div className="space-y-2 text-sm text-gray-600 dark:text-gray-400">
           <p>{t("subtitle")}</p>
-          <p className="font-medium text-brand-700 dark:text-brand-300">
+          <p className="font-medium text-kps-primary dark:text-sidebar-selected">
             {t("freeRefresh")}
           </p>
         </div>
@@ -79,27 +79,31 @@ export default function AiCosts() {
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div>
                 <Label htmlFor="cost-start">{t("from")}</Label>
-                <Input
+                <KpsDatePicker
                   id="cost-start"
-                  type="date"
                   value={draft.start_date}
-                  max={aiCostToday()}
-                  onChange={(e) =>
-                    setDraft({ ...draft, start_date: e.target.value })
-                  }
+                  ariaLabel={t("from")}
+                  placeholder={t("from")}
+                  dialogLabel={t("from")}
+                  maxDate={draft.end_date || aiCostToday()}
+                  disabled={loading}
+                  className="[&_[role=dialog]]:start-0 [&_[role=dialog]]:end-auto"
+                  onChange={(start_date) => setDraft({ ...draft, start_date })}
                 />
               </div>
               <div>
                 <Label htmlFor="cost-end">{t("to")}</Label>
-                <Input
+                <KpsDatePicker
                   id="cost-end"
-                  type="date"
                   value={draft.end_date}
-                  min={draft.start_date}
-                  max={aiCostToday()}
-                  onChange={(e) =>
-                    setDraft({ ...draft, end_date: e.target.value })
-                  }
+                  ariaLabel={t("to")}
+                  placeholder={t("to")}
+                  dialogLabel={t("to")}
+                  minDate={draft.start_date}
+                  maxDate={aiCostToday()}
+                  disabled={loading}
+                  className="[&_[role=dialog]]:start-0 [&_[role=dialog]]:end-auto"
+                  onChange={(end_date) => setDraft({ ...draft, end_date })}
                 />
               </div>
               <div>
@@ -132,7 +136,12 @@ export default function AiCosts() {
               </div>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Button type="submit" size="sm" disabled={loading}>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={loading}
+                className="focus-visible:ring-3 focus-visible:ring-kps-primary/25 focus-visible:outline-none"
+              >
                 {t("apply")}
               </Button>
               <Button
