@@ -8,6 +8,7 @@ import AuthLoadingScreen from "./components/auth/AuthLoadingScreen";
 import { spaUiPreviewEnabled } from "./features/spa/config";
 import { ScrollToTop } from "./components/common/ScrollToTop";
 import AppLayout from "./layout/AppLayout";
+import AiCosts from "./pages/AI/AiCosts";
 import AiDailyInsights from "./pages/AI/WorkReportInsights";
 import AiExecutiveDashboard from "./pages/AI/AiExecutiveDashboard";
 import Account from "./pages/Account/Account";
@@ -210,6 +211,11 @@ export default function App() {
                   element={<AuthorizationRoute navigationKey="ai.insights" />}
                 >
                   <Route path="/ai/insights" element={<AiDailyInsights />} />
+                </Route>
+                <Route
+                  element={<AuthorizationRoute navigationKey="ai.costs" />}
+                >
+                  <Route path="/ai/costs" element={<AiCosts />} />
                 </Route>
                 <Route
                   element={<AuthorizationRoute navigationKey="ai.assistant" />}

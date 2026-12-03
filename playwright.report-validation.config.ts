@@ -19,6 +19,7 @@ export default defineConfig({
     "personal-weekly-report-ui.spec.ts",
     "report-period-tabs-ui.spec.ts",
     "reported-sales-totals-ui.spec.ts",
+    "ai-costs-ui.spec.ts",
     "personal-report-mail-ui.spec.ts",
     "integrations-persistence-ui.spec.ts",
     "social-metrics-ui.spec.ts",
