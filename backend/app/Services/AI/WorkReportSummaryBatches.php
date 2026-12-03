@@ -4,15 +4,15 @@ namespace App\Services\AI;
 
 final class WorkReportSummaryBatches
 {
-    public function plan(array $parts, array $period, ?string $feedback, int $missing, int $limit, int $perBatch): array
+    public function plan(array $parts, array $period, ?string $feedback, int $missing, int $limit, int $perBatch, array $context = []): array
     {
         $batches = [];
         $results = [];
         $ids = [];
-        $weekly = ($period['days'] ?? null) === 7;
+        $weekly = ($period['days'] ?? null) === 7 || ($context['report_style'] ?? null) === 'focused-v1';
         $input = fn (array $values, string $scope = 'partial'): array => ['period' => $period, 'parts' => $values,
             'analysis_stage' => 'company_summary', 'review_feedback' => $feedback, 'missing_units' => $missing,
-            ...($weekly ? ['source_scope' => $scope] : [])];
+            ...($weekly ? ['source_scope' => $scope] : []), ...$context];
         // A single planned batch runs as the terminal summary and can use the longer scope label.
         $bytes = fn (array $values): int => strlen(json_encode($input($values, 'complete'), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $flush = function () use (&$batches, &$results, &$ids, $input): void {

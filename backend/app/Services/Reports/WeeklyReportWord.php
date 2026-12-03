@@ -155,7 +155,7 @@ final class WeeklyReportWord
             .'<w:bottom w:val="single" w:sz="4" w:color="D9D9D9"/><w:insideH w:val="single" w:sz="4" w:color="D9D9D9"/></w:tblBorders>'
             .'<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="30" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar>'
             .'</w:tblPr><w:tblGrid><w:gridCol w:w="'.$labelWidth.'"/><w:gridCol w:w="'.$valueWidth.'"/></w:tblGrid>';
-        array_unshift($rows, [$this->p('Tổng số lượng từ báo cáo', 'TableHeader'), $this->p('Số lượng', 'TableHeader')]);
+        array_unshift($rows, [$this->p('Số lượng ghi rõ trong báo cáo', 'TableHeader'), $this->p('Số lượng', 'TableHeader')]);
         foreach ($rows as $index => $row) {
             $xml .= '<w:tr>'.($index === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : '');
             foreach ($row as $column => $paragraph) {
@@ -166,7 +166,7 @@ final class WeeklyReportWord
             $xml .= '</w:tr>';
         }
 
-        return $xml.'</w:tbl>';
+        return $xml.'</w:tbl>'.$this->p('Chỉ cộng các ghi nhận có số lượng và phạm vi rõ. Đầu việc không ghi số lượng không được coi là 0; số trên có thể chưa bao gồm toàn bộ kết quả trong kỳ.');
     }
 
     private function employeeContent(array $person, int $decisionList): string
@@ -213,8 +213,24 @@ final class WeeklyReportWord
     private function clarifications(array $claims, array $metrics): string
     {
         $xml = $this->p('Cần làm rõ', 'H2');
+        $seenSources = [];
         foreach ($metrics as $metric) {
-            $xml .= $this->p($metric['metric'].($metric['unit'] === '' ? '' : ' ('.$metric['unit'].')'), 'ClaimBullet', listId: self::BULLET_LIST);
+            $entries = $metric['entries'] ?? [];
+            $basis = array_column($entries, 'basis');
+            $reason = in_array('cumulative', $basis, true)
+                ? 'Có số lũy kế; chưa thể cộng như kết quả phát sinh riêng.'
+                : (in_array('unclear', $basis, true)
+                    ? 'Chưa rõ đơn vị, phạm vi hoặc kết quả có độc lập; cần đối chiếu nguồn trước khi chốt tổng.'
+                    : 'Các ghi nhận có thể chồng lấp hoặc nhắc lại cùng một kết quả; cần đối chiếu để tránh cộng trùng.');
+            $xml .= $this->p($metric['metric'].($metric['unit'] === '' ? '' : ' ('.$metric['unit'].')').': '.$reason, 'ClaimBullet', listId: self::BULLET_LIST);
+            foreach ($entries as $entry) {
+                $source = $entry['report_id'].':'.$entry['item_id'].':'.$entry['quote'];
+                if (isset($seenSources[$source])) {
+                    continue;
+                }
+                $seenSources[$source] = true;
+                $xml .= $this->p('Nguồn báo cáo #'.$entry['report_id'].', đầu việc #'.$entry['item_id'].': '.$entry['quote']);
+            }
         }
 
         return $xml.$this->claimList($claims).(! $claims && ! $metrics ? $this->p('Chưa ghi nhận nội dung cần làm rõ trong kết quả này.') : '');

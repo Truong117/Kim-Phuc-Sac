@@ -35,6 +35,10 @@ export default function WorkAnalysisWeeklyWork({
       Number.isFinite(total.total) &&
       total.total >= 0,
   );
+  const hasFigures =
+    figures === undefined
+      ? confirmed.length > 0
+      : (visibleFigures?.length ?? 0) > 0;
   return (
     <section className="space-y-4">
       <h3 className="font-semibold text-gray-900 dark:text-white">
@@ -63,6 +67,11 @@ export default function WorkAnalysisWeeklyWork({
         <p className="text-sm text-gray-500 dark:text-gray-400">
           {t("reader.noGroups")}
         </p>
+      )}
+      {hasFigures && (
+        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300">
+          {t("weeklyWork.totals")}
+        </h4>
       )}
       {visibleFigures && visibleFigures.length > 0 && (
         <dl
@@ -108,6 +117,11 @@ export default function WorkAnalysisWeeklyWork({
             </span>
           ))}
         </div>
+      )}
+      {hasFigures && (
+        <p className="text-xs leading-6 text-gray-500 dark:text-gray-400">
+          {t("weeklyWork.knownTotals")}
+        </p>
       )}
       {partial && totals.length > 0 && (
         <p className="text-xs leading-6 text-warning-700 dark:text-warning-300">

@@ -2573,7 +2573,13 @@
     "weeklyWork": {
       "title": "1. Công việc đã báo cáo trong kỳ",
       "basis": "Tổng hợp từ đầy đủ đầu việc trong báo cáo đã khóa. Nội dung giống nhau được xếp cùng nhóm; từng lần báo cáo vẫn giữ riêng ngày, kết quả và trạng thái. Không mặc định các lần lặp là một nhiệm vụ liên tục.",
-      "totals": "Tổng số lượng từ báo cáo",
+      "totals": "Số lượng ghi rõ trong báo cáo",
+      "knownTotals": "Chỉ cộng các ghi nhận có số lượng và phạm vi rõ. Đầu việc không ghi số lượng không được coi là 0; số trên có thể chưa bao gồm toàn bộ kết quả trong kỳ.",
+      "reviewReason": {
+        "cumulative": "Có số lũy kế; chưa thể cộng như kết quả phát sinh riêng của từng lần báo cáo.",
+        "unclear": "Chưa rõ đơn vị, phạm vi hoặc đây có phải kết quả riêng. Cần đối chiếu các đầu việc nguồn trước khi chốt tổng.",
+        "overlap": "Các ghi nhận có thể chồng lấp hoặc nhắc lại cùng một kết quả. Cần đối chiếu nguồn để tránh cộng trùng."
+      },
       "partialTotals": "Số tổng hiện chỉ dùng các phần AI đã đọc thành công; chưa đại diện đầy đủ cho kỳ này.",
       "unconfirmed": "Cần xác nhận cách cộng",
       "cumulative": "Có số lũy kế, kế hoạch hoặc số liệu có thể trùng. Chưa cộng thành tổng để tránh sai lệch.",
