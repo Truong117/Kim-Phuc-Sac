@@ -26,7 +26,7 @@ class WorkReportAnalysisProvider
             requestedByUserId: (int) $run->requested_by_user_id,
             feature: 'work_report_analysis', idempotencyKey: 'work-analysis:'.$run->id.':'.$unit->unit_key
                 .(($unit->input['_consolidate'] ?? false) ? ':'.substr(WorkReportSnapshot::hash($input), 0, 32) : ''),
-            instructions: WorkReportAnalysisOutput::instructions(), input: $input,
+            instructions: WorkReportAnalysisOutput::instructions($settings), input: $input,
             schemaName: 'kps_work_report_analysis_v3_2', schema: WorkReportAnalysisOutput::schema(),
             maxOutputTokens: $tokens,
         ));

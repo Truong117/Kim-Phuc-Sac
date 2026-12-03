@@ -1,3 +1,5 @@
+import WorkAnalysisQuantityReview from "./WorkAnalysisQuantityReview";
+import { isReportedSalesMetric } from "@/utils/reportSales";
 import { useTranslation } from "react-i18next";
 import {
   analysisSections,
@@ -49,12 +51,14 @@ export default function WorkAnalysisResult({
   employee = false,
   verbatim = false,
   totals = [],
+  excludeSalesMetrics = false,
 }: {
   result: AnalysisResult;
   sources: AnalysisSource[];
   employee?: boolean;
   verbatim?: boolean;
   totals?: WorkTotal[];
+  excludeSalesMetrics?: boolean;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "workReportAnalysis" });
   const sections = reportSections(result, verbatim);
@@ -66,10 +70,11 @@ export default function WorkAnalysisResult({
   const recommendations = sections[3].claims;
   const unclear = totals.filter(
     (total) =>
-      total.status !== "confirmed" ||
-      total.total === null ||
-      !Number.isFinite(total.total) ||
-      total.total < 0,
+      (!excludeSalesMetrics || !isReportedSalesMetric(total.metric)) &&
+      (total.status !== "confirmed" ||
+        total.total === null ||
+        !Number.isFinite(total.total) ||
+        total.total < 0),
   );
   return (
     <div className="space-y-6">
@@ -104,14 +109,10 @@ export default function WorkAnalysisResult({
                   <p className="text-xs leading-6">
                     {t("reader.quantityClarification")}
                   </p>
-                  <ul className="list-disc space-y-1 ps-5">
-                    {unclear.map((total, index) => (
-                      <li key={index}>
-                        {total.metric}
-                        {total.unit ? ` (${total.unit})` : ""}
-                      </li>
-                    ))}
-                  </ul>
+                  <WorkAnalysisQuantityReview
+                    totals={unclear}
+                    sources={sources}
+                  />
                 </>
               )}
               <ClaimList verbatim={verbatim} claims={uncertainties} />

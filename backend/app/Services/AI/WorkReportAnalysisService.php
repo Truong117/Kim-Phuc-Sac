@@ -145,7 +145,7 @@ class WorkReportAnalysisService
             unset($input['_reused_from_unit_id']);
             // Feedback belongs to the frozen input and must also match; never silently reuse a different review.
             try {
-                WorkReportAnalysisOutput::validate($unit->result, $input['reports'], true, conciseWeekly: (int) $previous->days === 7);
+                WorkReportAnalysisOutput::validate($unit->result, $input['reports'], true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($previous->analysis_config, (int) $previous->days));
                 WorkReportGroupedWork::validate($unit->result['work_groups'] ?? null, $input['reports']);
                 $candidates[WorkReportSnapshot::hash($input)] = $unit;
             } catch (\RuntimeException) {
@@ -204,6 +204,8 @@ class WorkReportAnalysisService
 
         return in_array($run->status, ['completed', 'partial'], true)
             && WorkReportAnalysisOutput::canExecute($run->analysis_config)
+            && ($run->analysis_config['prompt_version'] ?? null) === $settings['prompt_version']
+            && ($run->analysis_config['instructions_hash'] ?? null) === $settings['instructions_hash']
             && $run->analysis_config['driver'] === $settings['driver']
             && ($settings['driver'] === 'fake' || $run->analysis_config['gateway']['model'] === $settings['gateway']['model'])
             && $units->isNotEmpty() && $units->every(fn ($u) => $u->status === 'completed');
@@ -218,13 +220,15 @@ class WorkReportAnalysisService
         if ($settings['use_daily_documents'] ?? false) {
             return $this->withSocialMetrics(WorkReportDailyDocuments::inputs($snapshot, $settings, $feedback), $snapshot, $settings);
         }
+        $contexts = WorkReportSalesContext::employees($snapshot, $settings);
         $groups = [];
         // Size the exact inventory the reviewer will receive, including its metadata.
         $limit = min(24000, max(2000, (int) $settings['unit_input_bytes']));
         $bytes = fn (array $reports, int $id): int => strlen(json_encode([
             'employee_id' => $id, 'period' => $snapshot['period'], 'work_inventory' => WorkReportWeeklyWork::build($reports),
             'review_feedback' => $feedback, 'analysis_stage' => 'employee_review',
-            ...((int) $snapshot['period']['days'] === 7 ? ['source_scope' => 'complete'] : []),
+            ...((int) $snapshot['period']['days'] === 7 || WorkReportAnalysisOutput::isFocused($settings) ? ['source_scope' => 'complete'] : []),
+            ...($contexts[$id] ?? []),
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         foreach ($snapshot['reports'] as $report) {
             foreach ($report['items'] as $item) {
@@ -244,7 +248,7 @@ class WorkReportAnalysisService
         $inputs = [];
         foreach ($groups as $id => $chunks) {
             foreach ($chunks as $reports) {
-                $inputs[] = ['employee_id' => (int) $id, 'period' => $snapshot['period'], 'reports' => $reports, 'review_feedback' => $feedback];
+                $inputs[] = ['employee_id' => (int) $id, 'period' => $snapshot['period'], 'reports' => $reports, 'review_feedback' => $feedback, ...($contexts[$id] ?? [])];
             }
         }
         if ($inputs === [] || count($inputs) + 1 > min(200, max(2, (int) $settings['max_units']))) {

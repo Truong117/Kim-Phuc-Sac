@@ -20,7 +20,7 @@ final class WorkReportExecutionPolicy
 
     public static function summaryInputLimit(array $settings): int
     {
-        $overhead = strlen(WorkReportAnalysisOutput::instructions())
+        $overhead = strlen(WorkReportAnalysisOutput::instructions($settings))
             + strlen(json_encode(WorkReportAnalysisOutput::schema(), JSON_THROW_ON_ERROR)) + 256;
 
         return max(1, min(

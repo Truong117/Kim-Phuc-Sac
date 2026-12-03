@@ -46,6 +46,7 @@ export default function PersonalWeeklyReportContent({
             result={employee.result}
             sources={report.source_reports}
             totals={employee.work_totals ?? []}
+            excludeSalesMetrics={Boolean(report.sales_metrics ?? employee.sales_metrics)}
             employee
           />
         </>

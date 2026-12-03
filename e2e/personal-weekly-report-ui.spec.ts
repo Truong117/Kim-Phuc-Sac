@@ -532,3 +532,102 @@ test("failure to discover old periods still permits an exact date read", async (
   ).toBeVisible();
   await expect(page.getByText(/Chưa tải được danh sách kỳ/)).toBeVisible();
 });
+
+test("personal review explains uncertain counts with sources and keeps unnumbered work", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const data = sample();
+  const person = data.employee!;
+  person.work_groups!.push({
+    title: "Dựng video",
+    text: "Đã dựng video ngày 25–26, chưa ghi số lượng",
+    evidence,
+  });
+  person.work_totals = [
+    {
+      metric: "Video đã dựng",
+      unit: "video",
+      total: 3,
+      status: "confirmed",
+      entries: [],
+    },
+    {
+      metric: "Ảnh đã chỉnh sửa",
+      unit: "ảnh",
+      total: null,
+      status: "needs_confirmation",
+      entries: [
+        {
+          report_id: 71,
+          item_id: 711,
+          quote: "Đã thiết kế 2 ảnh",
+          quantity: 2,
+          basis: "cumulative",
+        },
+      ],
+    },
+    {
+      metric: "Doanh số bán hàng",
+      unit: "đồng",
+      total: null,
+      status: "needs_confirmation",
+      entries: [],
+    },
+  ];
+  data.sales_metrics = {
+    version: "reported-sales-v1",
+    report_count: 1,
+    revenue: {
+      status: "confirmed",
+      value: "7000000",
+      unit: "VND",
+      source_report_count: 1,
+      breakdown: [{ unit: "VND", value: "7000000" }],
+      issues: [],
+    },
+    quantity: {
+      status: "not_reported",
+      value: null,
+      unit: null,
+      source_report_count: 0,
+      breakdown: [],
+      issues: [],
+    },
+  };
+  const requests = await setup(page, () => data);
+  await expect(
+    page.getByText("Đã dựng video ngày 25–26, chưa ghi số lượng", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Số lượng ghi rõ trong báo cáo", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Đầu việc không ghi số lượng không được coi là 0/),
+  ).toBeVisible();
+  await page.getByText("Cần làm rõ · 1", { exact: true }).click();
+  await expect(
+    page.getByText(
+      "Có số lũy kế; chưa thể cộng như kết quả phát sinh riêng của từng lần báo cáo.",
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Doanh số bán hàng (đồng)", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByText("Xem số liệu và căn cứ", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: /Báo cáo #71 · Đầu việc #711/ }).first(),
+  ).toHaveAttribute("href", "/reports/71#work-item-711");
+  await expect(page.getByText("7.000.000 đồng", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(requests.every((request) => request.method === "GET")).toBe(true);
+});
