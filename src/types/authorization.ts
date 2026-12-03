@@ -9,6 +9,7 @@ export const navigationKeys = [
   "orders",
   "ai.dashboard",
   "ai.insights",
+  "ai.costs",
   "ai.assistant",
   "employees",
   "integrations",
