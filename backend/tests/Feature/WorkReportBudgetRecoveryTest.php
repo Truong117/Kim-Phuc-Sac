@@ -150,6 +150,11 @@ class WorkReportBudgetRecoveryTest extends TestCase
         $this->assertSame(0, (int) $run->reserved_cost_microusd);
         $this->assertSame(0, AiBudgetPeriod::query()->firstOrFail()->spent_cost_microusd);
         $this->assertDatabaseHas('ai_usage_records', ['error_code' => 'AI_PROVIDER_QUOTA_EXCEEDED', 'attempts' => 1, 'estimated_cost_microusd' => 0]);
+        // Repeated, proven unbilled rejections must not lock out recovery after funding.
+        $service->retry($owner, $run->id);
+        $service->retry($owner, $run->id);
+        $this->assertSame([0], $run->units()->pluck('attempts')->unique()->values()->all());
+        $this->assertSame(0, AiBudgetPeriod::query()->firstOrFail()->spent_cost_microusd);
         $funded = true;
         $this->assertSame('completed', $service->retry($owner, $run->id)->status);
         $this->assertSame(2400, AiBudgetPeriod::query()->firstOrFail()->spent_cost_microusd);
@@ -167,15 +172,19 @@ class WorkReportBudgetRecoveryTest extends TestCase
         $this->assertGreaterThan(0, AiBudgetPeriod::query()->firstOrFail()->spent_cost_microusd);
     }
 
-    public function test_quota_rejection_after_an_ambiguous_server_error_preserves_the_prior_attempt(): void
+    public function test_ambiguous_server_error_stops_before_a_second_call_and_preserves_the_prior_attempt(): void
     {
         $owner = $this->fixture();
         Http::fake(['api.openai.com/v1/responses' => Http::sequence()->push([], 500)->push([
             'error' => ['code' => 'insufficient_quota', 'type' => 'insufficient_quota']], 429)]);
         $run = app(WorkReportAnalysisService::class)->request($owner, '2026-11-23', 1, null);
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
         $leaf = $run->units()->where('unit_key', 'like', 'employee:%')->firstOrFail();
-        $this->assertSame('AI_PROVIDER_QUOTA_EXCEEDED', $leaf->error_code);
+        $this->assertSame('AI_PROVIDER_UNAVAILABLE', $leaf->error_code);
+        $service = app(WorkReportAnalysisService::class);
+        $this->assertFalse($service->payload($owner, $run)['can_retry']);
+        $service->retry($owner, $run->id);
+        Http::assertSentCount(1);
         $this->assertSame(1, $leaf->attempts);
         $this->assertSame(580000, (int) $run->reserved_cost_microusd);
         $this->assertSame(290000, AiBudgetPeriod::query()->firstOrFail()->spent_cost_microusd);

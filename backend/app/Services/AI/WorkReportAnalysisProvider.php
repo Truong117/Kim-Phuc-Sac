@@ -7,6 +7,43 @@ use App\Models\WorkReportAnalysisUnit;
 
 class WorkReportAnalysisProvider
 {
+    public function cached(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input): ?array
+    {
+        if ($run->analysis_config['driver'] !== 'openai') {
+            return null;
+        }
+        [$gateway, $request] = $this->request($run, $unit, $input);
+        $response = $gateway->cached($request);
+        if ($response === null && ($unit->attempts > 1 || isset($unit->input['_previous_unit_id']))) {
+            $original = isset($unit->input['_previous_unit_id'])
+                ? WorkReportAnalysisUnit::query()->find($unit->input['_previous_unit_id']) : $unit;
+            if ($original !== null) {
+                $originalRun = WorkReportAnalysis::query()->findOrFail($original->work_report_analysis_id);
+                if ((int) $originalRun->organization_id !== (int) $run->organization_id || $originalRun->scope_hash !== $run->scope_hash) {
+                    throw new AiGatewayException('AI_INVALID_REQUEST', 'Cached input scope mismatch.', noExecution: true);
+                }
+                if ($original->id !== $unit->id && in_array($original->status, ['pending', 'running'], true)) {
+                    if ($original->status === 'running' && $original->leased_until?->isPast()) {
+                        throw new AiGatewayException('AI_OUTCOME_REVIEW_REQUIRED', 'The previous outcome needs reconciliation.', noExecution: true);
+                    }
+                    throw new AiGatewayException('AI_DUPLICATE_IN_PROGRESS', 'Equivalent employee content is already queued.', true, noExecution: true);
+                }
+                if (WorkReportBudgetPolicy::uncertain($original->error_code)) {
+                    throw new AiGatewayException('AI_OUTCOME_REVIEW_REQUIRED', 'The previous outcome needs reconciliation.', noExecution: true);
+                }
+                // Read a pre-upgrade attempt under its original run/unit identity too.
+                $legacyKey = 'work-analysis:'.$originalRun->id.':'.$original->unit_key
+                    .(($original->input['_consolidate'] ?? false) ? ':'.substr(WorkReportSnapshot::hash($input), 0, 32) : '');
+                $legacy = new AiGatewayRequest($request->organizationId, $request->requestedByUserId, $request->feature,
+                    $legacyKey, $request->instructions, $request->input, $request->schemaName, $request->schema,
+                    $request->maxOutputTokens, $request->reasoningEffort);
+                $response = $gateway->cached($legacy);
+            }
+        }
+
+        return $response === null ? null : $this->payload($response);
+    }
+
     public function analyze(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input): array
     {
         $settings = $run->analysis_config;
@@ -18,22 +55,47 @@ class WorkReportAnalysisProvider
         if ($settings['driver'] !== 'openai') {
             throw new AiGatewayException('AI_NOT_CONFIGURED', 'Unsupported provider.');
         }
-        // Secret stays in process configuration, never in snapshots or serialized jobs.
+        $cached = $this->cached($run, $unit, $input);
+        if ($cached !== null) {
+            return $cached;
+        }
+        [$gateway, $request] = $this->request($run, $unit, $input);
+
+        return $this->payload($gateway->respond($request));
+    }
+
+    private function request(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input): array
+    {
+        $settings = $run->analysis_config;
+        WorkReportAnalysisOutput::assertExecutable($settings);
         $tokens = WorkReportExecutionPolicy::outputTokens($settings, str_starts_with($unit->unit_key, 'summary'));
-        $gateway = new OpenAiGateway([...WorkReportBudgetPolicy::gateway($settings), 'max_output_tokens' => $tokens]);
-        $response = $gateway->respond(new AiGatewayRequest(
+        $gateway = new OpenAiGateway([...WorkReportBudgetPolicy::gateway($settings), 'max_output_tokens' => $tokens,
+            'work_report_content_guard' => true,
+            'max_content_executions' => min((int) $settings['unit_attempts'], max(1, (int) config('work_report_ai.unit_attempts', 2)))]);
+        $stage = str_starts_with($unit->unit_key, 'employee:') ? 'employee'
+            : (str_starts_with($unit->unit_key, 'summary:batch:') ? 'summary_batch' : 'summary');
+        // The gateway additionally hashes the exact prepared input, instructions, schema,
+        // model and output limit. Unit/run IDs and requester UUIDs must not reset execution.
+        $key = WorkReportSnapshot::hash([(string) config('app.env'), $run->scope_hash,
+            $run->snapshot['period'], $stage, $stage === 'employee' ? ($unit->input['employee_id'] ?? null) : null]);
+        $request = new AiGatewayRequest(
             organizationId: (int) $run->organization_id,
             requestedByUserId: (int) $run->requested_by_user_id,
-            feature: 'work_report_analysis', idempotencyKey: 'work-analysis:'.$run->id.':'.$unit->unit_key
-                .(($unit->input['_consolidate'] ?? false) ? ':'.substr(WorkReportSnapshot::hash($input), 0, 32) : ''),
+            feature: 'work_report_analysis', idempotencyKey: 'work-content-v1:'.$key,
             instructions: WorkReportAnalysisOutput::instructions($settings), input: $input,
             schemaName: 'kps_work_report_analysis_v3_2', schema: WorkReportAnalysisOutput::schema(),
             maxOutputTokens: $tokens,
-        ));
+        );
 
-        return ['result' => $response->result, 'usage_record_id' => $response->usageRecordId,
-            'input_tokens' => $response->inputTokens, 'output_tokens' => $response->outputTokens,
-            // A conservative budget reservation is not a measured bill.
-            'cost_microusd' => $response->inputTokens === null || $response->outputTokens === null ? null : $response->estimatedCostMicrousd];
+        return [$gateway, $request];
+    }
+
+    private function payload(AiGatewayResult $response): array
+    {
+        return ['result' => $response->result, 'usage_record_id' => $response->usageRecordId, 'cached' => $response->cached,
+            'input_tokens' => $response->cached ? 0 : $response->inputTokens,
+            'output_tokens' => $response->cached ? 0 : $response->outputTokens,
+            'cost_microusd' => $response->cached ? 0
+                : ($response->inputTokens === null || $response->outputTokens === null ? null : $response->estimatedCostMicrousd)];
     }
 }

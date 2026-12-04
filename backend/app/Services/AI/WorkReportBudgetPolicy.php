@@ -29,8 +29,20 @@ final class WorkReportBudgetPolicy
             * $gateway['max_attempts']);
     }
 
+    public static function uncertain(?string $code): bool
+    {
+        return in_array($code, ['AI_TIMEOUT', 'AI_STALE_REQUEST', 'AI_OUTCOME_UNKNOWN', 'AI_GATEWAY_FAILED',
+            'AI_PROVIDER_UNAVAILABLE', 'AI_OUTCOME_REVIEW_REQUIRED', 'AI_CACHE_DECRYPTION_FAILED'], true);
+    }
+
+    public static function blocksRetry(?string $code): bool
+    {
+        return self::uncertain($code) || $code === 'AI_CONTENT_ATTEMPTS_EXHAUSTED';
+    }
+
     public static function noExecution(string $code): bool
     {
-        return in_array($code, ['AI_BUDGET_EXCEEDED', 'AI_RUN_BUDGET_EXCEEDED', 'AI_NO_VALID_PARTS', 'AI_NOT_CONFIGURED'], true);
+        return in_array($code, ['AI_BUDGET_EXCEEDED', 'AI_RUN_BUDGET_EXCEEDED', 'AI_NO_VALID_PARTS', 'AI_NOT_CONFIGURED',
+            'AI_DUPLICATE_IN_PROGRESS', 'AI_OUTCOME_REVIEW_REQUIRED', 'AI_CONTENT_ATTEMPTS_EXHAUSTED', 'AI_CACHE_DECRYPTION_FAILED'], true);
     }
 }

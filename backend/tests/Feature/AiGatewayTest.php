@@ -10,6 +10,7 @@ use App\Services\AI\AiGatewayRequest;
 use App\Services\AI\OpenAiDailyReportProvider;
 use App\Services\AI\OpenAiGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -802,5 +803,140 @@ class AiGatewayTest extends TestCase
             ]],
             'usage' => ['input_tokens' => 120, 'output_tokens' => 30],
         ];
+    }
+
+    private function guardedRequest(int $org, int $user, string $key): AiGatewayRequest
+    {
+        $request = $this->request($org, $user, $key);
+
+        return new AiGatewayRequest($org, $user, 'work_report_analysis', $key, $request->instructions,
+            $request->input, $request->schemaName, $request->schema, $request->maxOutputTokens);
+    }
+
+    public function test_work_report_content_attempts_are_shared_and_cached_reads_are_free_without_a_key_or_budget(): void
+    {
+        [$user, $org] = $this->userContext();
+        $settings = [...config('kps_ai'), 'work_report_content_guard' => true, 'max_content_executions' => 2];
+        $gateway = new OpenAiGateway($settings);
+        $request = $this->guardedRequest($org, $user->id, 'same-semantic-content');
+        Http::fake(['api.openai.test/v1/responses' => Http::response($this->completedResponse(['summary' => 'verified']), 200)]);
+        $first = $gateway->respond($request);
+        $gateway->rejectCompletedResult($first->usageRecordId, 'AI_INVALID_SCHEMA');
+        $second = $gateway->respond($request);
+        $gateway->rejectCompletedResult($second->usageRecordId, 'AI_INVALID_SCHEMA');
+        $before = DB::table('ai_budget_periods')->get()->toJson();
+        try {
+            $gateway->respond($request);
+            $this->fail('Expected content execution limit');
+        } catch (AiGatewayException $e) {
+            $this->assertSame('AI_CONTENT_ATTEMPTS_EXHAUSTED', $e->errorCode);
+            $this->assertTrue($e->noExecution);
+        }
+        Http::assertSentCount(2);
+        $this->assertSame($before, DB::table('ai_budget_periods')->get()->toJson());
+        $this->assertSame(2, (int) DB::table('ai_usage_records')->value('reservation_version'));
+
+        $different = $this->guardedRequest($org, $user->id, 'other-content');
+        $success = $gateway->respond($different);
+        $before = DB::table('ai_budget_periods')->get()->toJson();
+        $readOnly = new OpenAiGateway([...$settings, 'api_key' => '', 'monthly_budget_usd' => 0]);
+        $cached = $readOnly->cached($different);
+        $this->assertTrue($cached->cached);
+        $this->assertSame($success->usageRecordId, $cached->usageRecordId);
+        $this->assertSame($before, DB::table('ai_budget_periods')->get()->toJson());
+        Http::assertSentCount(3);
+    }
+
+    public function test_work_report_unknown_outcome_blocks_reexecution_but_does_not_block_other_content(): void
+    {
+        [$user, $org] = $this->userContext();
+        $settings = [...config('kps_ai'), 'work_report_content_guard' => true, 'max_content_executions' => 2];
+        $gateway = new OpenAiGateway($settings);
+        $request = $this->guardedRequest($org, $user->id, 'ambiguous-content');
+        $calls = 0;
+        $timeout = true;
+        Http::fake(function () use (&$calls, &$timeout) {
+            $calls++;
+            if ($timeout) {
+                throw new ConnectionException('synthetic private failure');
+            }
+
+            return Http::response($this->completedResponse(['summary' => 'different']));
+        });
+        try {
+            $gateway->respond($request);
+            $this->fail('Expected timeout');
+        } catch (AiGatewayException $e) {
+            $this->assertSame('AI_TIMEOUT', $e->errorCode);
+        }
+        $before = DB::table('ai_budget_periods')->get()->toJson();
+        foreach (['cached', 'respond'] as $method) {
+            try {
+                $gateway->{$method}($request);
+                $this->fail('Expected reconciliation gate');
+            } catch (AiGatewayException $e) {
+                $this->assertSame('AI_OUTCOME_REVIEW_REQUIRED', $e->errorCode);
+                $this->assertTrue($e->noExecution);
+            }
+        }
+        $this->assertSame(1, $calls);
+        $this->assertSame($before, DB::table('ai_budget_periods')->get()->toJson());
+        $timeout = false;
+        $this->assertFalse($gateway->respond($this->guardedRequest($org, $user->id, 'different-input'))->cached);
+        $this->assertSame(2, $calls);
+    }
+
+    public function test_inflight_equivalent_request_never_makes_a_second_provider_call(): void
+    {
+        [$user, $org] = $this->userContext();
+        $gateway = new OpenAiGateway([...config('kps_ai'), 'work_report_content_guard' => true, 'max_content_executions' => 2]);
+        $request = $this->guardedRequest($org, $user->id, 'simultaneous-content');
+        Http::fake(['api.openai.test/v1/responses' => function () use ($gateway, $request) {
+            try {
+                $gateway->cached($request);
+                $this->fail('Expected in-flight wait');
+            } catch (AiGatewayException $e) {
+                $this->assertSame('AI_DUPLICATE_IN_PROGRESS', $e->errorCode);
+                $this->assertTrue($e->noExecution);
+            }
+
+            return Http::response($this->completedResponse(['summary' => 'one execution']), 200);
+        }]);
+        $gateway->respond($request);
+        $this->assertTrue($gateway->cached($request)->cached);
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('ai_usage_records', 1);
+    }
+
+    public function test_other_features_keep_their_existing_retry_policy_when_work_content_guard_is_set(): void
+    {
+        [$user, $org] = $this->userContext();
+        $gateway = new OpenAiGateway([...config('kps_ai'), 'work_report_content_guard' => true, 'max_content_executions' => 1]);
+        $request = $this->request($org, $user->id, 'other-feature');
+        Http::fake(['api.openai.test/v1/responses' => Http::response($this->completedResponse(['summary' => 'ok']), 200)]);
+        for ($i = 0; $i < 3; $i++) {
+            $response = $gateway->respond($request);
+            $gateway->rejectCompletedResult($response->usageRecordId, 'AI_INVALID_SCHEMA');
+        }
+        Http::assertSentCount(3);
+    }
+
+    public function test_guarded_work_report_server_error_is_not_automatically_sent_again(): void
+    {
+        [$user, $org] = $this->userContext();
+        $gateway = new OpenAiGateway([...config('kps_ai'), 'max_attempts' => 3,
+            'work_report_content_guard' => true, 'max_content_executions' => 2]);
+        $request = $this->guardedRequest($org, $user->id, 'server-outcome-unknown');
+        Http::fake(['api.openai.test/v1/responses' => Http::response(['error' => ['code' => 'server_error']], 500)]);
+        foreach (['AI_PROVIDER_UNAVAILABLE', 'AI_OUTCOME_REVIEW_REQUIRED'] as $code) {
+            try {
+                $gateway->respond($request);
+                $this->fail('Expected server outcome to stop another execution');
+            } catch (AiGatewayException $e) {
+                $this->assertSame($code, $e->errorCode);
+            }
+        }
+        Http::assertSentCount(1);
+        $this->assertSame(1, (int) DB::table('ai_usage_records')->value('reservation_version'));
     }
 }
