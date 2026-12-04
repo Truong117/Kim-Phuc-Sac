@@ -29,7 +29,7 @@ final class AiCostAlertMailGuard
             if (! $setting->enabled) {
                 return false;
             }
-            abort_if($setting->enabled_at?->greaterThan($event->created_at), 403);
+            abort_if(app(AiCostAlerts::class)->superseded($event, $setting), 403);
             $actor = User::query()->findOrFail($message->created_by);
             $access = app(AiCostAlertAccess::class);
             abort_unless($access->organization($actor) === (int) $message->organization_id

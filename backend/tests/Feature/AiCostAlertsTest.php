@@ -302,4 +302,41 @@ class AiCostAlertsTest extends TestCase
         DB::table('role_permissions')->where('role_id', $this->createRole('ADMIN'))->update(['data_scope' => 'SELF']);
         $this->getJson('/api/integrations/mail/messages/'.$message->id.'/content')->assertForbidden();
     }
+
+    public function test_a_new_billing_checkpoint_cancels_unsent_low_balance_alerts_from_the_old_checkpoint(): void
+    {
+        $service = app(AiCostAlerts::class);
+        $service->save($this->admin, $this->settings());
+        $service->checkpoint($this->admin, ['balance_usd' => '4', 'request_key' => (string) Str::uuid()]);
+        config(['kps_mail.send_enabled' => false]);
+        $service->tick();
+        $this->assertSame(2, DB::table('ai_cost_alert_deliveries')->where('status', 'waiting')->count());
+        $service->checkpoint($this->admin, ['balance_usd' => '20', 'request_key' => (string) Str::uuid()]);
+        config(['kps_mail.send_enabled' => true]);
+        $this->travel(6)->minutes();
+        $service->tick();
+        $this->assertSame(2, DB::table('ai_cost_alert_deliveries')->where('status', 'cancelled')->count());
+        $this->assertDatabaseCount('mail_messages', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_existing_outbox_messages_cannot_send_a_low_balance_warning_after_a_topup_checkpoint(): void
+    {
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
+        Http::fake(['https://gmail.googleapis.com/*' => Http::response([], 429)]);
+        $service = app(AiCostAlerts::class);
+        $service->save($this->admin, $this->settings());
+        $service->checkpoint($this->admin, ['balance_usd' => '4', 'request_key' => (string) Str::uuid()]);
+        $service->tick();
+        Http::assertSentCount(2);
+        $service->checkpoint($this->admin, ['balance_usd' => '20', 'request_key' => (string) Str::uuid()]);
+        $this->travel(3)->minutes();
+        foreach (MailMessage::all() as $message) {
+            app(MailOutbox::class)->process($message->id);
+            $this->assertSame('failed', $message->refresh()->status);
+            $this->assertSame('AI_COST_ALERT_ACCESS_REVOKED', $message->error_code);
+        }
+        Http::assertSentCount(2);
+    }
 }

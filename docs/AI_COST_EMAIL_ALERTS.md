@@ -31,7 +31,7 @@ Defaults, editable in the UI:
 
 Emails contain the rule, recorded day cost/baseline when relevant, checkpoint time, estimated balance, reservations, uncertainty amounts and a first-party link back to Chi phí AI. They explicitly state that the balance is estimated and that this is not a determination of duplicate activity. No model is invoked to detect, compose or send alerts.
 
-The existing Gmail connection, encrypted outbox, retry policy and unknown-send handling are reused. Authorization, environment, recipient email, connection revision and enabled state are rechecked before sending. Unknown mail outcomes are not automatically resent. Disabling alerts pauses their pending mail; re-enabling does not send alerts from a previous activation. The UI shows accepted/attention counts; provider acceptance does not prove inbox delivery or reading.
+The existing Gmail connection, encrypted outbox, retry policy and unknown-send handling are reused. Authorization, environment, recipient email, connection revision and enabled state are rechecked before sending. Unknown mail outcomes are not automatically resent. A new Billing checkpoint cancels unsent low-balance warnings from the previous checkpoint. Disabling alerts pauses their pending mail; re-enabling does not send alerts from a previous activation. The UI shows accepted/attention counts; provider acceptance does not prove inbox delivery or reading.
 
 ## Rollout
 

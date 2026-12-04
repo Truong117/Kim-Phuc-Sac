@@ -195,6 +195,21 @@ final class AiCostAlerts
         }
     }
 
+    public function superseded(AiCostAlert $event, AiCostAlertSetting $setting): bool
+    {
+        if ($setting->enabled_at?->greaterThan($event->created_at)) {
+            return true;
+        }
+        if (in_array($event->kind, ['balance_low', 'balance_critical'], true)) {
+            $latest = AiCostBalanceCheckpoint::query()->where('organization_id', $event->organization_id)
+                ->where('environment', $event->environment)->max('id');
+
+            return (int) $latest !== (int) ($event->snapshot['metrics']['balance']['checkpoint_id'] ?? 0);
+        }
+
+        return false;
+    }
+
     private function deliver(): void
     {
         $outbox = app(MailOutbox::class);
@@ -213,7 +228,11 @@ final class AiCostAlerts
                 $actor = User::query()->findOrFail($setting->actor_user_id);
                 abort_unless(app(AiCostAlertAccess::class)->organization($actor) === (int) $event->organization_id
                     && app(AiCostAlertAccess::class)->recipient((int) $event->organization_id, (int) $delivery->recipient_user_id), 403);
-                if ($setting->enabled_at?->greaterThan($event->created_at)) {
+                if ($this->superseded($event, $setting)) {
+                    if ($delivery->mail_message_id !== null) {
+                        MailMessage::query()->whereKey($delivery->mail_message_id)->where('status', 'queued')
+                            ->update(['status' => 'cancelled', 'error_code' => 'AI_COST_ALERT_SUPERSEDED']);
+                    }
                     DB::table('ai_cost_alert_deliveries')->where('id', $delivery->id)->update(['status' => 'cancelled', 'error_code' => 'AI_COST_ALERT_SUPERSEDED', 'updated_at' => now()]);
 
                     continue;
