@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\MailConnection;
 use App\Models\MailMessage;
 use App\Models\OrganizationMembership;
+use App\Services\AI\AiCostAlertAccess;
 use App\Services\Mail\MailAccess;
 use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailConnectionService;
@@ -168,6 +169,10 @@ class MailController extends Controller
         abort_unless($this->schemaReady(), 503);
         $message = MailMessage::query()->whereKey($id)->where('organization_id', $member->organization_id)
             ->where('created_by', $request->user()->id)->where('kind', 'internal')->firstOrFail();
+
+        if (isset($message->payload['ai_cost_alert_context'])) {
+            abort_unless(app(AiCostAlertAccess::class)->organization($request->user()) === (int) $message->organization_id, 403);
+        }
 
         return response()->json(['data' => ['subject' => $message->payload['subject'], 'body' => $message->payload['text']]])
             ->header('Cache-Control', 'no-store');

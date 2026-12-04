@@ -9,6 +9,7 @@ import Select from "@/components/form/Select";
 import Button from "@/components/ui/button/Button";
 import AiCostBreakdown from "@/components/ai-costs/AiCostBreakdown";
 import { aiCostMoney, aiCostNumber } from "@/utils/aiCosts";
+import AiCostAlerts from "@/components/ai-costs/AiCostAlerts";
 import AiCostRecords from "@/components/ai-costs/AiCostRecords";
 import {
   aiCostToday,
@@ -56,6 +57,7 @@ export default function AiCosts() {
             {t("freeRefresh")}
           </p>
         </div>
+        {data && <AiCostAlerts />}
         <ComponentCard title={t("filters")}>
           <form
             onSubmit={(event) => {

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AI\AiCostAlertController;
 use App\Http\Controllers\AI\AiCostController;
 use App\Http\Controllers\AI\AiDailyReportController;
 use App\Http\Controllers\AI\AiExecutiveDashboardController;
@@ -382,6 +383,12 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         Route::patch('/{id}/suggestions/{suggestionId}', [WeeklyPlanController::class, 'decideSuggestion'])
             ->whereNumber('id')->whereNumber('suggestionId')
             ->middleware('permission:weekly_plans.manage_draft,organization');
+    });
+
+    Route::prefix('ai/cost-alerts')->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view,organization'])->group(function (): void {
+        Route::get('/', [AiCostAlertController::class, 'show']);
+        Route::patch('/', [AiCostAlertController::class, 'update'])->middleware('throttle:10,1,ai-cost-alert-settings');
+        Route::post('/checkpoints', [AiCostAlertController::class, 'checkpoint'])->middleware('throttle:10,1,ai-cost-checkpoint');
     });
 
     Route::get('/ai/costs', AiCostController::class)

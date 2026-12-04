@@ -4,6 +4,7 @@ use App\Jobs\SyncSocialMetrics;
 use App\Models\MailMessage;
 use App\Models\ReportAutomationCycle;
 use App\Models\SocialConnection;
+use App\Services\AI\AiCostAlerts;
 use App\Services\AI\Daily\DailyDocumentDispatcher;
 use App\Services\AI\Daily\DailyDocumentService;
 use App\Services\AI\ReportAutomation;
@@ -128,3 +129,18 @@ Artisan::command('facebook-analytics:dispatch', function (FacebookSamplingDispat
 
 Schedule::command('facebook-analytics:dispatch')->everyFiveMinutes()->withoutOverlapping()
     ->when(fn () => (bool) config('facebook_analytics.auto_sample_enabled'));
+
+Artisan::command('ai-cost-alerts:tick', function (AiCostAlerts $alerts): int {
+    try {
+        $this->info(json_encode($alerts->tick(), JSON_THROW_ON_ERROR));
+
+        return 0;
+    } catch (Throwable) {
+        $this->error('AI_COST_ALERT_CHECK_FAILED: inspect migrations, access and mail readiness.');
+
+        return 1;
+    }
+})->purpose('Check recorded AI costs/balance estimates and deliver bounded alert mail without AI calls');
+
+Schedule::command('ai-cost-alerts:tick')->everyFiveMinutes()->withoutOverlapping()
+    ->when(fn () => config('ai_cost_alerts.scheduler_mode') === 'external');
