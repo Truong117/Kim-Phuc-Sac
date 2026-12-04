@@ -7,6 +7,7 @@ use App\Models\AiUsageRecord;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -67,63 +68,8 @@ class OpenAiGateway
             );
         }
 
-        if ($request->organizationId < 1
-            || $request->requestedByUserId < 1
-            || preg_match('/^[a-z0-9._-]{1,64}$/', $request->feature) !== 1
-            || trim($request->idempotencyKey) === ''
-            || strlen($request->idempotencyKey) > 255
-            || trim($request->instructions) === ''
-            || preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $request->schemaName) !== 1) {
-            throw new AiGatewayException('AI_INVALID_REQUEST', 'AI request metadata is invalid.');
-        }
-
-        $model = trim((string) $this->setting('model'));
-        $reasoningEffort = $this->reasoningEffort($request, $model);
-        $maxOutputTokens = min(
-            $request->maxOutputTokens,
-            (int) $this->setting('max_output_tokens', 3000),
-            in_array($request->feature, ['work_report_analysis', 'daily_report_document'], true) ? 32000 : self::HARD_MAX_OUTPUT_TOKENS,
-        );
-        if ($maxOutputTokens < 1 || $request->maxOutputTokens > $maxOutputTokens) {
-            throw new AiGatewayException('AI_OUTPUT_LIMIT_EXCEEDED', 'AI output limit exceeded.');
-        }
-
-        try {
-            $inputJson = json_encode($request->input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-            $schemaJson = json_encode($request->schema, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new AiGatewayException(
-                'AI_INVALID_REQUEST',
-                'AI request could not be encoded safely.',
-                false,
-                $exception,
-            );
-        }
-        $inputBytes = strlen($request->instructions) + strlen($inputJson) + strlen($schemaJson);
-        $maxInputBytes = min(
-            self::HARD_MAX_INPUT_BYTES,
-            max(1, (int) $this->setting('max_input_bytes', 65000)),
-        );
-        $maxInputTokens = $this->maxInputTokens();
-        // A UTF-8 byte is a conservative upper bound for one input token.
-        if ($inputBytes > $maxInputBytes || $inputBytes > $maxInputTokens) {
-            throw new AiGatewayException('AI_INPUT_LIMIT_EXCEEDED', 'AI input limit exceeded.');
-        }
-
-        $fingerprintParts = [
-            'openai-responses-v1',
-            $model,
-            $request->feature,
-            $request->idempotencyKey,
-            hash('sha256', $request->instructions),
-            hash('sha256', $inputJson),
-            hash('sha256', $schemaJson),
-            (string) $maxOutputTokens,
-        ];
-        if ($reasoningEffort !== null) {
-            $fingerprintParts[] = "reasoning_effort:{$reasoningEffort}";
-        }
-        $fingerprint = hash('sha256', implode('|', $fingerprintParts));
+        ['model' => $model, 'reasoningEffort' => $reasoningEffort, 'maxOutputTokens' => $maxOutputTokens,
+            'inputJson' => $inputJson, 'fingerprint' => $fingerprint] = $this->prepareRequest($request);
         $reservation = $this->reserve($request, $fingerprint, $model, $maxOutputTokens);
         /** @var AiUsageRecord $record */
         $record = $reservation['record'];
@@ -170,7 +116,8 @@ class OpenAiGateway
         $outputTokens = null;
 
         try {
-            $providerResult = $this->sendWithRetry($payload, $fingerprint);
+            $providerResult = $this->sendWithRetry($payload, $fingerprint,
+                $request->feature === 'work_report_analysis' && $this->setting('work_report_content_guard', false));
             $response = $providerResult['response'];
             $providerAttempts = $providerResult['attempts'];
             $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
@@ -291,6 +238,100 @@ class OpenAiGateway
         }
     }
 
+    /** Read an exact cached response without reserving budget or making a provider call. */
+    public function cached(AiGatewayRequest $request): ?AiGatewayResult
+    {
+        $prepared = $this->prepareRequest($request);
+        $record = AiUsageRecord::query()->where('organization_id', $request->organizationId)
+            ->where('feature', $request->feature)->where('request_fingerprint', $prepared['fingerprint'])
+            ->first();
+        if ($record === null) {
+            return null;
+        }
+        if ($record->status !== 'completed') {
+            $this->assertContentReplay($record, $request);
+
+            return null;
+        }
+        try {
+            $payload = $record->response_payload;
+        } catch (DecryptException $exception) {
+            throw new AiGatewayException('AI_CACHE_DECRYPTION_FAILED', 'AI result cache could not be decrypted.', false, $exception, noExecution: true);
+        }
+        if (! is_array($payload)) {
+            $this->assertContentReplay($record, $request);
+
+            return null;
+        }
+
+        return new AiGatewayResult($record->id, $payload, self::PROVIDER, $record->model,
+            $record->input_tokens, $record->output_tokens, (int) $record->estimated_cost_microusd, $record->duration_ms, true);
+    }
+
+    /** Both cache reads and paid executions must use exactly the same request identity. */
+    private function prepareRequest(AiGatewayRequest $request): array
+    {
+        if ($request->organizationId < 1
+            || $request->requestedByUserId < 1
+            || preg_match('/^[a-z0-9._-]{1,64}$/', $request->feature) !== 1
+            || trim($request->idempotencyKey) === ''
+            || strlen($request->idempotencyKey) > 255
+            || trim($request->instructions) === ''
+            || preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $request->schemaName) !== 1) {
+            throw new AiGatewayException('AI_INVALID_REQUEST', 'AI request metadata is invalid.');
+        }
+
+        $model = trim((string) $this->setting('model'));
+        $reasoningEffort = $this->reasoningEffort($request, $model);
+        $maxOutputTokens = min(
+            $request->maxOutputTokens,
+            (int) $this->setting('max_output_tokens', 3000),
+            in_array($request->feature, ['work_report_analysis', 'daily_report_document'], true) ? 32000 : self::HARD_MAX_OUTPUT_TOKENS,
+        );
+        if ($maxOutputTokens < 1 || $request->maxOutputTokens > $maxOutputTokens) {
+            throw new AiGatewayException('AI_OUTPUT_LIMIT_EXCEEDED', 'AI output limit exceeded.');
+        }
+
+        try {
+            $inputJson = json_encode($request->input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $schemaJson = json_encode($request->schema, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new AiGatewayException(
+                'AI_INVALID_REQUEST',
+                'AI request could not be encoded safely.',
+                false,
+                $exception,
+            );
+        }
+        $inputBytes = strlen($request->instructions) + strlen($inputJson) + strlen($schemaJson);
+        $maxInputBytes = min(
+            self::HARD_MAX_INPUT_BYTES,
+            max(1, (int) $this->setting('max_input_bytes', 65000)),
+        );
+        $maxInputTokens = $this->maxInputTokens();
+        // A UTF-8 byte is a conservative upper bound for one input token.
+        if ($inputBytes > $maxInputBytes || $inputBytes > $maxInputTokens) {
+            throw new AiGatewayException('AI_INPUT_LIMIT_EXCEEDED', 'AI input limit exceeded.');
+        }
+
+        $fingerprintParts = [
+            'openai-responses-v1',
+            $model,
+            $request->feature,
+            $request->idempotencyKey,
+            hash('sha256', $request->instructions),
+            hash('sha256', $inputJson),
+            hash('sha256', $schemaJson),
+            (string) $maxOutputTokens,
+        ];
+        if ($reasoningEffort !== null) {
+            $fingerprintParts[] = "reasoning_effort:{$reasoningEffort}";
+        }
+        $fingerprint = hash('sha256', implode('|', $fingerprintParts));
+
+        return compact('model', 'reasoningEffort', 'maxOutputTokens', 'inputJson', 'fingerprint');
+    }
+
     public function rejectCompletedResult(int $usageRecordId, string $errorCode): void
     {
         if ($usageRecordId < 1 || preg_match('/^AI_[A-Z0-9_]{1,60}$/', $errorCode) !== 1) {
@@ -319,7 +360,7 @@ class OpenAiGateway
      * @param  array<string, mixed>  $payload
      * @return array{response: Response, attempts: int}
      */
-    private function sendWithRetry(array $payload, string $requestFingerprint): array
+    private function sendWithRetry(array $payload, string $requestFingerprint, bool $guardContent = false): array
     {
         $maxAttempts = $this->maxAttempts();
 
@@ -343,11 +384,12 @@ class OpenAiGateway
             } catch (ConnectionException $exception) {
                 // The provider may have accepted a timed-out request. Retrying an
                 // ambiguous outcome can create a second paid response, so fail
-                // conservatively and let a later explicit user action retry.
+                // conservatively. Work-report content remains blocked until reconciliation.
                 throw $exception;
             }
 
-            if ($this->quotaRejected($response) || $attempt === $maxAttempts || ! ($response->status() === 429 || $response->serverError())) {
+            if (($guardContent && $response->serverError()) || $this->quotaRejected($response)
+                || $attempt === $maxAttempts || ! ($response->status() === 429 || $response->serverError())) {
                 return ['response' => $response, 'attempts' => $attempt];
             }
 
@@ -412,6 +454,10 @@ class OpenAiGateway
                     'An identical AI request is already running.',
                     true,
                 );
+            }
+
+            if ($record !== null) {
+                $this->assertContentReplay($record, $request);
             }
 
             $reservedCost = $this->maximumRequestCostMicrousd($maxOutputTokens)
@@ -592,16 +638,42 @@ class OpenAiGateway
         });
     }
 
+    private function assertContentReplay(AiUsageRecord $record, AiGatewayRequest $request): void
+    {
+        if ($request->feature !== 'work_report_analysis' || ! $this->setting('work_report_content_guard', false)) {
+            return;
+        }
+        if ($record->status === 'running') {
+            if ($record->started_at->greaterThanOrEqualTo($this->staleCutoff())) {
+                throw new AiGatewayException('AI_DUPLICATE_IN_PROGRESS', 'Equivalent content is already executing.', true, noExecution: true);
+            }
+            throw new AiGatewayException('AI_OUTCOME_REVIEW_REQUIRED', 'The previous outcome needs reconciliation before another paid execution.', noExecution: true);
+        }
+        if (WorkReportBudgetPolicy::uncertain($record->error_code) || $record->status === 'completed'
+            || (($record->input_tokens === null || $record->output_tokens === null) && (int) $record->estimated_cost_microusd > 0)) {
+            throw new AiGatewayException('AI_OUTCOME_REVIEW_REQUIRED', 'The previous outcome needs reconciliation before another paid execution.', noExecution: true);
+        }
+        // A proven insufficient-quota rejection executed no model work. Funding
+        // the provider must remain recoverable without changing content identity.
+        $unbilledQuota = $record->error_code === 'AI_PROVIDER_QUOTA_EXCEEDED'
+            && $record->input_tokens === null && $record->output_tokens === null
+            && (int) $record->estimated_cost_microusd === 0;
+        if (! $unbilledQuota && (int) $record->reservation_version >= max(1, min(3, (int) $this->setting('max_content_executions', 2)))) {
+            throw new AiGatewayException('AI_CONTENT_ATTEMPTS_EXHAUSTED', 'The execution limit for this content has been reached.', noExecution: true);
+        }
+    }
+
+    private function staleCutoff(): Carbon
+    {
+        $minimum = ($this->maxAttempts() * $this->timeoutSeconds())
+            + (int) ceil(($this->maxAttempts() - 1) * $this->maxRetryDelayMs() / 1000) + 30;
+
+        return now('UTC')->subSeconds(max($minimum, (int) $this->setting('stale_after_seconds', 180)));
+    }
+
     private function releaseStaleReservations(AiBudgetPeriod $period): void
     {
-        $minimumStaleSeconds = ($this->maxAttempts() * $this->timeoutSeconds())
-            + (int) ceil(($this->maxAttempts() - 1) * $this->maxRetryDelayMs() / 1000)
-            + 30;
-        $staleAfterSeconds = max(
-            $minimumStaleSeconds,
-            (int) $this->setting('stale_after_seconds', 180),
-        );
-        $cutoff = now('UTC')->subSeconds($staleAfterSeconds);
+        $cutoff = $this->staleCutoff();
         $stale = AiUsageRecord::query()
             ->where('ai_budget_period_id', $period->id)
             ->where('status', 'running')

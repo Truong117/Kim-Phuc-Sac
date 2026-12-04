@@ -2509,7 +2509,7 @@
     "regenerate": {
       "button": "Tạo bản phân tích mới",
       "summaryButton": "Tạo lại riêng tổng hợp",
-      "summaryPreserved": "Dùng lại các phần nhân viên đã thành công, chỉ gọi AI để tạo tổng hợp mới. Góp ý mới áp dụng cho tổng hợp. Bản nguồn và dẫn chứng được giữ nguyên.",
+      "summaryPreserved": "Giữ các phần nhân viên đã thành công. Tổng hợp cùng nội dung được mở lại; khi cần xử lý mới, chỉ gọi AI cho phần tổng hợp. Góp ý mới áp dụng cho tổng hợp; dẫn chứng được giữ nguyên.",
       "snapshot": "Kỳ {start} – {end} · {scope} · Chốt nguồn: {time} (giờ Việt Nam)",
       "department": "Phòng ban #{id} trong phạm vi đã chốt",
       "scope": "Phạm vi truy cập đã chốt của bản nguồn",
@@ -2522,7 +2522,7 @@
       },
       "preserved": "Phân tích lại cùng dữ liệu đã chốt bằng cấu hình và quy chuẩn hiện tại. Bản cũ vẫn được giữ và có thể mở lại.",
       "changed": "Báo cáo nguồn hiện đã thay đổi. Thao tác này vẫn dùng bản nguồn cũ. Để lấy dữ liệu mới, đóng hộp thoại và chọn cập nhật theo dữ liệu mới riêng.",
-      "cost": "Khi dùng AI thật, thao tác này phát sinh lượt gọi mới và chịu ngân sách, hạn mức sử dụng hiện có.",
+      "cost": "Cùng dữ liệu, cấu hình và góp ý sẽ mở lại bản tương đương. Nội dung cần xử lý mới có thể phát sinh phí và chịu hạn mức hiện có.",
       "feedback": "Góp ý tùy chọn (tối đa 1.000 ký tự)",
       "example": "Tổng hợp còn chung chung; hãy làm rõ các vướng mắc và nhu cầu hỗ trợ theo từng nhân viên.",
       "limit": "{count}/1.000 ký tự",
@@ -2532,7 +2532,7 @@
       "close": "Đóng",
       "recover": "Kiểm tra yêu cầu tạo bản mới",
       "storageError": "Không lưu được mã khôi phục trong trình duyệt. Yêu cầu chưa được gửi; hãy cho phép lưu trữ phiên rồi thử lại.",
-      "reused": "Đã mở lượt tạo lại tương đương đang chạy để tránh chi phí trùng.",
+      "reused": "Đã mở bản phân tích cùng nội dung; không tạo thêm lượt gọi AI.",
       "reenter": "Chưa tìm thấy lượt đã tạo. Nhập lại cùng góp ý để gửi lại bằng mã xác nhận cũ. Hệ thống sẽ không tạo trùng nếu yêu cầu trước đó đã được nhận.",
       "recoveryError": "Chưa kiểm tra được yêu cầu trước. Hãy kiểm tra lại khi kết nối hoặc quyền truy cập được khôi phục.",
       "uncertain": "Chưa xác định yêu cầu đã được nhận hay chưa. Gửi lại cùng góp ý hoặc dùng nút kiểm tra; mã xác nhận được giữ để tránh tạo trùng."
@@ -2626,8 +2626,8 @@
     "frozenSources": "Các nguồn thuộc đúng bản dữ liệu đã chốt cho lần phân tích này. Liên kết mở báo cáo hiện tại và tiếp tục kiểm tra quyền.",
     "currentSourceHint": "Danh sách báo cáo đã khóa hiện tại; nguồn sẽ được chốt khi tạo phân tích.",
     "errors": {
-      "AI_TIMEOUT": "Mất phản hồi từ AI. Yêu cầu có thể đã được tính phí. Chỉ thử lại khi chấp nhận khả năng phát sinh phí lặp.",
-      "AI_OUTCOME_UNKNOWN": "Worker gián đoạn; chưa xác định provider đã xử lý hay chưa. Thử lại có thể phát sinh phí lặp.",
+      "AI_TIMEOUT": "Chưa xác định AI đã xử lý hay chưa. Hệ thống đã chặn gọi lại nội dung này; cần đối chiếu nhật ký trước khi xử lý tiếp.",
+      "AI_OUTCOME_UNKNOWN": "Worker gián đoạn, chưa xác định kết quả. Hệ thống đã chặn gọi lại nội dung này để tránh phí lặp; cần đối chiếu nhật ký.",
       "AI_RUN_BUDGET_EXCEEDED": "Đã chạm giới hạn ngân sách của lần phân tích. Hãy giảm kỳ hoặc chọn phòng ban.",
       "AI_BUDGET_EXCEEDED": "Đã chạm trần ngân sách AI tháng của KPS. Quản trị viên cần kiểm tra hạn mức nội bộ; số dư Billing được quản lý riêng.",
       "AI_PROVIDER_QUOTA_EXCEEDED": "Nhà cung cấp AI đã hết số dư hoặc hạn mức. Hãy kiểm tra Billing và nạp tiền trước khi thử lại.",
@@ -2640,6 +2640,13 @@
       "AI_NOT_CONFIGURED": "Provider AI chưa được cấu hình đầy đủ.",
       "AI_FEATURE_DISABLED": "Tính năng đã tắt trước khi phần này được xử lý.",
       "AI_ATTEMPTS_EXHAUSTED": "Đã hết số lần thử cho phần này.",
+      "AI_CONTENT_ATTEMPTS_EXHAUSTED": "Nội dung này đã hết số lần thử dùng chung giữa các bản phân tích. Tạo bản mới không đặt lại hạn mức; cần kiểm tra nguyên nhân lỗi.",
+      "AI_OUTCOME_REVIEW_REQUIRED": "Kết quả lượt gọi trước chưa xác định. Hệ thống đã chặn gọi lại để tránh phí lặp; cần đối chiếu nhật ký trước khi xử lý tiếp.",
+      "AI_STALE_REQUEST": "Lượt gọi trước quá thời gian chờ, chưa xác định kết quả. Đã chặn gọi lại nội dung này; cần đối chiếu nhật ký.",
+      "AI_CACHE_DECRYPTION_FAILED": "Chưa đọc được kết quả đã lưu. Hệ thống đã chặn gọi lại để tránh phí lặp; cần kiểm tra cấu hình mã hóa.",
+      "AI_DUPLICATE_IN_PROGRESS": "Nội dung tương đương đang được xử lý. Hệ thống sẽ dùng lại kết quả và không gọi AI trùng.",
+      "AI_GATEWAY_FAILED": "Lượt gọi AI chưa xác định kết quả. Đã chặn gọi lại nội dung này; cần đối chiếu nhật ký.",
+      "AI_PROVIDER_UNAVAILABLE": "Nhà cung cấp gián đoạn, chưa xác định kết quả lượt gọi. Đã chặn gọi lại nội dung này; cần đối chiếu nhật ký.",
       "AI_ANALYSIS_VERSION_UNAVAILABLE": "Không thể tái hiện đúng quy chuẩn đã lưu. Phần này chưa được chạy lại; hãy tạo lượt mới. Kết quả cũ vẫn đọc được."
     },
     "weeklyWork": {
