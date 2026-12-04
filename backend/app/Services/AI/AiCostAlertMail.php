@@ -6,7 +6,7 @@ final class AiCostAlertMail
 {
     public static function money(int $value): string
     {
-        return number_format($value / 1000000, 6, ',', '.').' USD';
+        return number_format($value / 1000000, 2, ',', '.').' USD';
     }
 
     public function build(string $kind, array $metrics): array
