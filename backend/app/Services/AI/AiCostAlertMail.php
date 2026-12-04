@@ -27,13 +27,16 @@ final class AiCostAlertMail
             $balance = $metrics['balance'];
             $lines[] = 'Ngưỡng nhắc số dư khả dụng ước tính: '.self::money($metrics['balance_warning_microusd']).'; ngưỡng rất thấp: '.self::money($metrics['balance_critical_microusd']).'.';
             $lines[] = 'SỐ DƯ ƯỚC TÍNH — KHÔNG ĐỒNG BỘ TRỰC TIẾP TỪ OPENAI BILLING';
-            $lines[] = 'Mốc Billing nhập thủ công: '.self::money($balance['checkpoint_microusd']).' lúc '.$balance['recorded_at_local'].'.';
-            $lines[] = 'Chi phí ghi nhận sau mốc: '.self::money($balance['spent_since_microusd']).'; trong đó khoản chưa có đủ usage: '.self::money($balance['uncertain_microusd']).'.';
+            $lines[] = 'Mốc số dư theo dõi: '.self::money($balance['checkpoint_microusd']).' lúc '.$balance['recorded_at_local'].'.';
+            $lines[] = 'Chi phí ghi nhận sau mốc: '.self::money($balance['spent_since_microusd']).'. Khoản chưa đủ usage kể từ đối chiếu Billing gần nhất: '.self::money($balance['uncertain_microusd']).'.';
+            if (($balance['verified_at_local'] ?? null) !== null) {
+                $lines[] = 'Đối chiếu Billing gần nhất: '.self::money($balance['verified_balance_microusd']).' lúc '.$balance['verified_at_local'].'.';
+            }
             $lines[] = 'Còn lại trước dự phòng: '.self::money($balance['remaining_microusd']).'.';
             $lines[] = 'Dự phòng lượt đang chạy: '.self::money($balance['reserved_microusd']).'; khả dụng ước tính sau dự phòng: '.self::money($balance['available_microusd']).'.';
         }
         $lines[] = 'Xem chi phí và đối chiếu lại số dư: '.$origin.'/ai/costs';
-        $lines[] = 'Sau khi nạp tiền, nhập SỐ DƯ SAU NẠP trong KPS để đặt lại mốc, không cộng thêm số tiền nạp lần nữa. Mốc thủ công không theo dõi được ứng dụng khác, credit hết hạn, hoàn tiền hoặc điều chỉnh của OpenAI.';
+        $lines[] = 'Sau khi nạp tiền trên OpenAI Billing, dùng Ghi nhận nạp thêm trong ví KPS. Khi cần sửa chênh lệch, dùng Đối chiếu số dư Billing và nhập tổng số dư thực tế. Mốc thủ công không theo dõi được ứng dụng khác, credit hết hạn, hoàn tiền hoặc điều chỉnh của OpenAI.';
         $lines[] = 'Cảnh báo không dừng xử lý AI. Cơ chế chặn gọi lặp và hạn mức hiện có vẫn hoạt động. Thư được tổng hợp từ dữ liệu đã lưu, không gọi model AI.';
 
         return ['subject' => '[KPS] '.$title, 'body' => implode("\n\n", $lines)];

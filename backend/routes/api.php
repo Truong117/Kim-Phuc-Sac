@@ -387,6 +387,8 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
 
     Route::prefix('ai/cost-alerts')->middleware([EnsureAiReportManager::class, 'permission:ai.insights.view', 'permission:reports.view,organization'])->group(function (): void {
         Route::get('/', [AiCostAlertController::class, 'show']);
+        Route::get('/wallet-history', [AiCostAlertController::class, 'walletHistory']);
+        Route::post('/wallet-transactions', [AiCostAlertController::class, 'walletTransaction'])->middleware('throttle:10,1,ai-cost-checkpoint');
         Route::patch('/', [AiCostAlertController::class, 'update'])->middleware('throttle:10,1,ai-cost-alert-settings');
         Route::post('/checkpoints', [AiCostAlertController::class, 'checkpoint'])->middleware('throttle:10,1,ai-cost-checkpoint');
     });

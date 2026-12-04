@@ -2,7 +2,6 @@
 
 namespace App\Services\AI;
 
-use App\Models\AiBudgetPeriod;
 use App\Models\AiCostAlert;
 use App\Models\AiCostAlertSetting;
 use App\Models\AiCostBalanceCheckpoint;
@@ -27,7 +26,7 @@ final class AiCostAlerts
             }
         }
 
-        return true;
+        return Schema::hasColumns('ai_cost_balance_checkpoints', ['kind', 'input_microusd', 'previous_balance_microusd', 'adjustment_microusd']);
     }
 
     private function settings(int $org)
@@ -50,6 +49,7 @@ final class AiCostAlerts
             'last_checked_at' => $setting?->last_checked_at?->toISOString(), 'last_error' => $setting?->last_error,
             'recipients' => array_map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email], $recipients),
             'balance' => $ready ? $this->balance($org) : null,
+            'wallet_history' => $ready ? app(AiCostWallet::class)->history($org) : ['entries' => [], 'next_cursor' => null],
             'checkpoints' => $ready ? AiCostBalanceCheckpoint::query()->where('organization_id', $org)->where('environment', config('app.env'))->latest('id')->limit(10)->get()
                 ->map(fn ($p) => ['id' => $p->id, 'balance_microusd' => (int) $p->balance_microusd, 'recorded_at' => $p->recorded_at->toISOString(), 'note' => $p->note])->all() : [],
             'alerts' => $history->map(function ($a): array {
@@ -86,44 +86,12 @@ final class AiCostAlerts
 
     public function checkpoint(User $actor, array $data): void
     {
-        $org = app(AiCostAlertAccess::class)->organization($actor);
-        abort_unless($this->ready(), 503, 'AI_COST_ALERT_MIGRATION_REQUIRED');
-        DB::transaction(function () use ($org, $actor, $data): void {
-            Organization::query()->whereKey($org)->lockForUpdate()->firstOrFail();
-            $amount = AiCostLedger::microusd($data['balance_usd']);
-            $existing = AiCostBalanceCheckpoint::query()->where('organization_id', $org)->where('environment', config('app.env'))->where('request_key', strtolower($data['request_key']))->first();
-            if ($existing !== null) {
-                abort_unless((int) $existing->created_by === (int) $actor->id && (int) $existing->balance_microusd === $amount && $existing->note === ($data['note'] ?? null), 409, 'AI_BALANCE_REQUEST_CHANGED');
-
-                return;
-            }
-            // Serialize with all in-flight gateway settlements. A repeated browser
-            // request replays the SAME checkpoint instead of erasing later spend.
-            AiBudgetPeriod::query()->firstOrCreate(['environment' => config('app.env'), 'provider' => 'openai', 'billing_period' => now('UTC')->format('Y-m')],
-                ['reserved_cost_microusd' => 0, 'spent_cost_microusd' => 0]);
-            AiBudgetPeriod::query()->where('environment', config('app.env'))->where('provider', 'openai')->orderBy('id')->lockForUpdate()->get();
-            AiCostBalanceCheckpoint::query()->create(['organization_id' => $org, 'environment' => config('app.env'), 'created_by' => $actor->id,
-                'request_key' => strtolower($data['request_key']), 'balance_microusd' => $amount, 'ledger_total_microusd' => AiCostLedger::total($org),
-                'last_ledger_id' => (int) (AiCostLedger::entries($org)->max('id') ?? 0), 'note' => $data['note'] ?? null, 'recorded_at' => now('UTC')]);
-        });
+        app(AiCostWallet::class)->record($actor, $data, legacy: true);
     }
 
     public function balance(int $org): ?array
     {
-        $point = AiCostBalanceCheckpoint::query()->where('organization_id', $org)->where('environment', config('app.env'))->latest('id')->first();
-        if ($point === null) {
-            return null;
-        }
-        $spent = AiCostLedger::total($org) - (int) $point->ledger_total_microusd;
-        abort_if($spent < 0, 409, 'AI_COST_LEDGER_REQUIRES_REVIEW');
-        $reserved = AiCostLedger::reservations($org);
-        $remaining = (int) $point->balance_microusd - $spent;
-
-        return ['checkpoint_id' => $point->id, 'checkpoint_microusd' => (int) $point->balance_microusd, 'spent_since_microusd' => $spent,
-            'uncertain_microusd' => (int) AiCostLedger::entries($org)->where('id', '>', $point->last_ledger_id)->where('measured', false)->sum('cost_microusd'),
-            'remaining_microusd' => $remaining, 'reserved_microusd' => $reserved, 'available_microusd' => $remaining - $reserved,
-            'recorded_at' => $point->recorded_at->toISOString(), 'recorded_at_local' => $point->recorded_at->setTimezone(AiCostSummary::TIMEZONE)->format('H:i d/m/Y'),
-            'stale' => $point->recorded_at->lessThan(now()->subDays(7))];
+        return app(AiCostWallet::class)->balance($org);
     }
 
     public function tick(): array

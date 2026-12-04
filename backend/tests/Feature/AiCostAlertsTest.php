@@ -8,6 +8,7 @@ use App\Models\MailMessage;
 use App\Models\User;
 use App\Services\AI\AiCostAlerts;
 use App\Services\AI\AiCostLedger;
+use App\Services\AI\AiCostWallet;
 use App\Services\AI\AiGatewayRequest;
 use App\Services\AI\OpenAiGateway;
 use App\Services\Mail\MailConfiguration;
@@ -338,5 +339,105 @@ class AiCostAlertsTest extends TestCase
             $this->assertSame('AI_COST_ALERT_ACCESS_REVOKED', $message->error_code);
         }
         Http::assertSentCount(2);
+    }
+
+    private function walletInput(string $kind, string $amount, ?int $point, string $note = 'Đối chiếu Billing'): array
+    {
+        return ['kind' => $kind, 'amount_usd' => $amount, 'expected_checkpoint_id' => $point, 'note' => $note, 'request_key' => (string) Str::uuid()];
+    }
+
+    public function test_wallet_topup_adds_on_server_after_new_spend_and_replay_never_adds_twice(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('reconcile', '1.20', null))->assertCreated();
+        $point = (int) DB::table('ai_cost_balance_checkpoints')->max('id');
+        $input = $this->walletInput('topup', '10.00', $point, 'Nạp 10 USD');
+        $this->charge(123456); // New usage after opening the form must not be lost.
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $input)->assertCreated()->assertJsonPath('data.balance.remaining_microusd', 11076544);
+        $this->charge(100000);
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $input)->assertCreated()->assertJsonPath('data.balance.remaining_microusd', 10976544);
+        $this->assertDatabaseCount('ai_cost_balance_checkpoints', 2);
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', [...$input, 'amount_usd' => '20'])->assertConflict();
+        $this->assertDatabaseCount('ai_cost_balance_checkpoints', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_wallet_reconcile_records_adjustment_and_rejects_a_stale_manual_reference(): void
+    {
+        $wallet = app(AiCostWallet::class);
+        $wallet->record($this->admin, $this->walletInput('reconcile', '1.20', null));
+        $point = (int) DB::table('ai_cost_balance_checkpoints')->max('id');
+        $this->actingAs($this->admin)->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '10', $point))->assertCreated()->assertJsonPath('data.balance.remaining_microusd', 11200000);
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('reconcile', '10.95', $point))->assertConflict();
+        $point = (int) DB::table('ai_cost_balance_checkpoints')->max('id');
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('reconcile', '10.95', $point, ''))->assertUnprocessable();
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('reconcile', '10.95', $point))->assertCreated()
+            ->assertJsonPath('data.wallet_history.entries.0.kind', 'reconcile')
+            ->assertJsonPath('data.wallet_history.entries.0.delta_microusd', -250000)
+            ->assertJsonPath('data.wallet_history.entries.0.balance_before_microusd', 11200000)
+            ->assertJsonPath('data.wallet_history.entries.0.balance_after_microusd', 10950000);
+        $this->assertDatabaseCount('ai_cost_charge_entries', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_topup_keeps_original_billing_verification_age_and_running_reservations_separate(): void
+    {
+        $this->travel(-8)->days();
+        app(AiCostAlerts::class)->checkpoint($this->admin, ['balance_usd' => '5', 'request_key' => (string) Str::uuid()]);
+        $this->travel(8)->days();
+        $this->charge(3800000);
+        DB::table('ai_cost_charge_entries')->update(['measured' => false]);
+        $this->charge(0);
+        DB::table('ai_usage_records')->latest('id')->limit(1)->update(['status' => 'running', 'reserved_cost_microusd' => 200000]);
+        $point = (int) DB::table('ai_cost_balance_checkpoints')->max('id');
+        $this->actingAs($this->admin)->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '10', $point))->assertCreated()
+            ->assertJsonPath('data.balance.remaining_microusd', 11200000)->assertJsonPath('data.balance.available_microusd', 11000000)
+            ->assertJsonPath('data.balance.reserved_microusd', 200000)->assertJsonPath('data.balance.stale', true)
+            ->assertJsonPath('data.balance.uncertain_microusd', 3800000);
+    }
+
+    public function test_wallet_history_uses_ledger_order_and_preserves_balances_across_cursor_pages(): void
+    {
+        $this->charge(400000); // Before setup: no fabricated remaining balance.
+        $wallet = app(AiCostWallet::class);
+        $wallet->record($this->admin, $this->walletInput('reconcile', '1.20', null));
+        for ($i = 0; $i < 12; $i++) {
+            $wallet->record($this->admin, $this->walletInput('topup', '1', (int) DB::table('ai_cost_balance_checkpoints')->max('id')));
+            $this->charge(100000);
+        }
+        $foreign = $this->createMembership(User::factory()->create(), organizationCode: 'WALLET_OTHER')['organization_id'];
+        $this->charge(999000000, org: $foreign);
+        $this->charge(888000000, env: 'staging');
+        $first = $this->actingAs($this->admin)->getJson('/api/ai/cost-alerts/wallet-history')->assertOk()->json('data');
+        $this->assertCount(20, $first['entries']);
+        $this->assertSame(12000000, $first['entries'][0]['balance_after_microusd']);
+        $this->assertSame(-100000, $first['entries'][0]['delta_microusd']);
+        $second = $this->getJson('/api/ai/cost-alerts/wallet-history?cursor='.urlencode($first['next_cursor']))->assertOk()->json('data');
+        $this->assertCount(6, $second['entries']);
+        $this->assertNull($second['next_cursor']);
+        $this->assertSame([], array_intersect(array_column($first['entries'], 'id'), array_column($second['entries'], 'id')));
+        $this->assertNull($second['entries'][5]['balance_after_microusd']);
+        $this->assertSame('initial', $second['entries'][4]['kind']);
+        Http::assertNothingSent();
+    }
+
+    public function test_wallet_rejects_topup_before_setup_negative_topup_and_unauthorized_access(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '10', null))->assertUnprocessable();
+        app(AiCostAlerts::class)->checkpoint($this->admin, ['balance_usd' => '2', 'request_key' => (string) Str::uuid()]);
+        $point = (int) DB::table('ai_cost_balance_checkpoints')->max('id');
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '-1', $point))->assertUnprocessable();
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '0', $point))->assertUnprocessable();
+        $this->actingAs($this->person('HR_MANAGER', 'wallet-hr@gmail.com'))->getJson('/api/ai/cost-alerts/wallet-history')->assertForbidden();
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('topup', '10', $point))->assertForbidden();
+        $this->assertDatabaseCount('ai_cost_balance_checkpoints', 1);
+    }
+
+    public function test_missing_wallet_extension_disables_alerts_gracefully_without_partial_writes(): void
+    {
+        Schema::table('ai_cost_balance_checkpoints', fn ($table) => $table->dropColumn('input_microusd'));
+        $this->actingAs($this->admin)->getJson('/api/ai/cost-alerts')->assertOk()->assertJsonPath('data.schema_ready', false);
+        $this->postJson('/api/ai/cost-alerts/wallet-transactions', $this->walletInput('reconcile', '10', null))->assertStatus(503);
+        $this->assertDatabaseCount('ai_cost_balance_checkpoints', 0);
+        Http::assertNothingSent();
     }
 }

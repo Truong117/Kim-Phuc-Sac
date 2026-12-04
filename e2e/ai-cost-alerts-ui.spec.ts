@@ -19,13 +19,51 @@ function alertData(): AiCostAlertData {
       { id: 1, name: "Admin KPS", email: "admin@example.org" },
       { id: 2, name: "Trợ lý KPS", email: "assistant@example.org" },
     ],
-    balance: null,
-    checkpoints: [],
+    balance: {
+      checkpoint_id: 1,
+      checkpoint_kind: "reconcile",
+      checkpoint_microusd: 5000000,
+      spent_since_microusd: 3800000,
+      uncertain_microusd: 0,
+      remaining_microusd: 1200000,
+      reserved_microusd: 200000,
+      available_microusd: 1000000,
+      recorded_at: "2026-12-04T03:00:00Z",
+      verified_at: "2026-12-04T03:00:00Z",
+      verified_balance_microusd: 5000000,
+      stale: false,
+    },
+    wallet_history: {
+      entries: [
+        {
+          id: "charge:1",
+          kind: "charge",
+          delta_microusd: -3800000,
+          balance_before_microusd: 5000000,
+          balance_after_microusd: 1200000,
+          occurred_at: "2026-12-04T03:30:00Z",
+          actor_name: null,
+          note: null,
+          feature: "work_report_analysis",
+          measured: true,
+        },
+      ],
+      next_cursor: null,
+    },
+    checkpoints: [
+      {
+        id: 1,
+        balance_microusd: 5000000,
+        recorded_at: "2026-12-04T03:00:00Z",
+        note: "Đối chiếu ban đầu",
+      },
+    ],
     alerts: [],
   };
 }
-async function setup(page: Page) {
+async function setup(page: Page, prepare?: (data: AiCostAlertData) => void) {
   const data = alertData();
+  prepare?.(data);
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   const keys = new Set<string>();
   const state = { loseResponse: false, status: 200 };
@@ -81,6 +119,28 @@ async function setup(page: Page) {
           pagination: { page: 1, last_page: 1, total: 0, per_page: 20 },
         },
       };
+    } else if (path === root + "/wallet-history") {
+      return route.fulfill({
+        json: {
+          data: {
+            entries: [
+              {
+                id: "checkpoint:1",
+                kind: "initial",
+                delta_microusd: 5000000,
+                balance_before_microusd: null,
+                balance_after_microusd: 5000000,
+                occurred_at: "2026-12-04T03:00:00Z",
+                actor_name: "Admin",
+                note: "Khởi tạo",
+                feature: null,
+                measured: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      });
     } else if (path.startsWith(root)) {
       if (state.status !== 200)
         return route.fulfill({
@@ -92,24 +152,56 @@ async function setup(page: Page) {
         writes.push({ path, body });
         if (req.method() === "PATCH") data.settings = body;
         else if (!keys.has(body.request_key)) {
+          if (
+            body.expected_checkpoint_id !==
+            (data.balance?.checkpoint_id ?? null)
+          )
+            return route.fulfill({
+              status: 409,
+              json: { message: "AI_BALANCE_CHECKPOINT_CHANGED" },
+            });
           keys.add(body.request_key);
+          const before = data.balance?.remaining_microusd ?? null;
+          const amount = Number(body.amount_usd) * 1000000;
+          const after = body.kind === "topup" ? before! + amount : amount;
           data.checkpoints.unshift({
-            id: keys.size,
-            balance_microusd: Number(body.balance_usd) * 1000000,
-            recorded_at: "2026-12-04T03:00:00Z",
+            id: keys.size + 1,
+            balance_microusd: after,
+            recorded_at: "2026-12-04T04:00:00Z",
             note: body.note,
           });
           data.balance = {
-            checkpoint_id: keys.size,
-            checkpoint_microusd: Number(body.balance_usd) * 1000000,
+            checkpoint_id: keys.size + 1,
+            checkpoint_kind: body.kind,
+            checkpoint_microusd: after,
             spent_since_microusd: 0,
             uncertain_microusd: 0,
-            remaining_microusd: Number(body.balance_usd) * 1000000,
-            reserved_microusd: 0,
-            available_microusd: Number(body.balance_usd) * 1000000,
-            recorded_at: "2026-12-04T03:00:00Z",
+            remaining_microusd: after,
+            reserved_microusd: 200000,
+            available_microusd: after - 200000,
+            recorded_at: "2026-12-04T04:00:00Z",
+            verified_at:
+              body.kind === "topup"
+                ? data.balance!.verified_at
+                : "2026-12-04T04:00:00Z",
+            verified_balance_microusd:
+              body.kind === "topup"
+                ? data.balance!.verified_balance_microusd
+                : after,
             stale: false,
           };
+          data.wallet_history.entries.unshift({
+            id: "checkpoint:" + (keys.size + 1),
+            kind: before === null ? "initial" : body.kind,
+            delta_microusd: after - (before ?? 0),
+            balance_before_microusd: before,
+            balance_after_microusd: after,
+            occurred_at: "2026-12-04T04:00:00Z",
+            actor_name: "Admin",
+            note: body.note,
+            feature: null,
+            measured: null,
+          });
         }
         if (state.loseResponse) {
           state.loseResponse = false;
@@ -127,28 +219,57 @@ async function setup(page: Page) {
     await route.fulfill({ json });
   });
   await page.goto("/ai/costs");
-  await page
-    .getByRole("button", { name: "Mở thiết lập cảnh báo", exact: true })
-    .click();
   const panel = page.getByRole("region", {
     name: "Thiết lập email cảnh báo AI",
   });
-  await expect(
-    panel.getByLabel("Bật email cảnh báo chi phí và số dư ước tính"),
-  ).toBeVisible();
+  await expect(panel.getByTestId("wallet-balance-card")).toBeVisible();
   return { data, writes, state, panel };
 }
 
-test("configure warning mail and absolute Billing checkpoint while keeping model calls absent", async ({
+test("horizontal wallet adds top-ups, reconciles exact balance and keeps alert settings", async ({
   page,
 }, testInfo) => {
   const { writes, panel } = await setup(page);
-  await expect(panel.getByText(/Admin KPS.*Trợ lý KPS/)).toBeVisible();
+  const wallet = panel.getByRole("region", {
+    name: "Ví số dư AI",
+    exact: true,
+  });
+  await expect(wallet.getByTestId("balance-remaining")).toContainText(
+    "1,20 USD",
+  );
+  await wallet
+    .getByRole("button", { name: "Ghi nhận nạp thêm", exact: true })
+    .click();
+  await wallet.getByLabel("Số tiền nạp thêm (USD)").fill("10,00");
+  await wallet.getByLabel("Ghi chú (tùy chọn)").fill("Nạp trên Billing");
+  await wallet
+    .getByRole("button", { name: "Ghi nhận nạp thêm", exact: true })
+    .last()
+    .click();
+  await expect(wallet.getByTestId("balance-remaining")).toContainText(
+    "11,20 USD",
+  );
+  await wallet
+    .getByRole("button", { name: "Đối chiếu số dư Billing", exact: true })
+    .click();
+  await wallet.getByLabel("Số dư thực tế trên Billing (USD)").fill("10,95");
+  await wallet
+    .getByLabel("Lý do đối chiếu (bắt buộc)")
+    .fill("Số dư thực tế sau đối chiếu");
+  await wallet
+    .getByRole("button", { name: "Xác nhận số dư thực tế", exact: true })
+    .click();
+  await expect(wallet.getByTestId("balance-remaining")).toContainText(
+    "10,95 USD",
+  );
   await expect(
-    panel.getByText("Số dư ước tính từ mốc Billing nhập thủ công", {
-      exact: true,
-    }),
-  ).toBeVisible();
+    wallet.getByRole("region", { name: "Lịch sử biến động" }),
+  ).toContainText("-0,25 USD");
+  expect(writes.map((w) => w.path)).toEqual([
+    root + "/wallet-transactions",
+    root + "/wallet-transactions",
+  ]);
+  await panel.getByText("Mở thiết lập cảnh báo", { exact: true }).click();
   await panel
     .getByLabel("Bật email cảnh báo chi phí và số dư ước tính")
     .check();
@@ -161,57 +282,98 @@ test("configure warning mail and absolute Billing checkpoint while keeping model
       { exact: true },
     ),
   ).toBeVisible();
-  await panel.getByLabel("Số dư hiện trên Billing (USD)").fill("20.50");
-  await panel.getByLabel("Ghi chú đối chiếu (tùy chọn)").fill("Số dư sau nạp");
-  await panel
-    .getByRole("button", { name: "Lưu mốc số dư Billing", exact: true })
-    .click();
-  await expect(panel.getByTestId("balance-remaining")).toContainText(
-    "20,5000",
-  );
-  expect(writes.map((w) => w.path)).toEqual([root, root + "/checkpoints"]);
   await page.screenshot({
-    path: testInfo.outputPath("ai-cost-alerts-desktop.png"),
+    path: testInfo.outputPath("ai-wallet-horizontal-desktop.png"),
     fullPage: true,
   });
 });
 
-test("lost checkpoint response survives reload and retries the same receipt without resetting later spend", async ({
+test("lost top-up response survives reload and recovers same receipt after later spend", async ({
   page,
 }) => {
-  const { state, data, writes, panel } = await setup(page);
+  const { data, state, writes, panel } = await setup(page);
   state.loseResponse = true;
-  await panel.getByLabel("Số dư hiện trên Billing (USD)").fill("20");
   await panel
-    .getByRole("button", { name: "Lưu mốc số dư Billing", exact: true })
+    .getByRole("button", { name: "Ghi nhận nạp thêm", exact: true })
+    .click();
+  await panel.getByLabel("Số tiền nạp thêm (USD)").fill("10");
+  await panel
+    .getByRole("button", { name: "Ghi nhận nạp thêm", exact: true })
+    .last()
     .click();
   await expect(panel.getByRole("alert")).toContainText(
     "Chưa xác nhận được lần lưu",
   );
-  data.balance!.remaining_microusd = 18500000;
-  data.balance!.available_microusd = 18500000;
+  data.balance!.remaining_microusd = 9700000;
+  data.balance!.available_microusd = 9500000;
   data.balance!.spent_since_microusd = 1500000;
   await page.reload();
+  await expect(page.getByLabel("Số tiền nạp thêm (USD)")).toBeDisabled();
   await page
-    .getByRole("button", { name: "Mở thiết lập cảnh báo", exact: true })
+    .getByRole("button", { name: "Khôi phục lần ghi nhận", exact: true })
     .click();
-  const restored = page.getByRole("region", {
-    name: "Thiết lập email cảnh báo AI",
-  });
-  await expect(
-    restored.getByLabel("Số dư hiện trên Billing (USD)"),
-  ).toBeDisabled();
-  await restored
-    .getByRole("button", { name: "Khôi phục lần lưu số dư", exact: true })
-    .click();
-  await expect(restored.getByTestId("balance-remaining")).toContainText(
-    "18,5000",
-  );
+  await expect(page.getByTestId("balance-remaining")).toContainText("9,70 USD");
   expect(writes[0].body.request_key).toBe(writes[1].body.request_key);
-  expect(data.checkpoints).toHaveLength(1);
+  expect(data.checkpoints).toHaveLength(2);
 });
 
-test("mobile dark settings stay within viewport and missing migration does not remove recorded costs", async ({
+test("stale reconciliation asks for reload instead of overwriting another manual movement", async ({
+  page,
+}) => {
+  const { data, panel } = await setup(page);
+  await panel
+    .getByRole("button", { name: "Đối chiếu số dư Billing", exact: true })
+    .click();
+  await panel.getByLabel("Số dư thực tế trên Billing (USD)").fill("1");
+  await panel.getByLabel("Lý do đối chiếu (bắt buộc)").fill("Billing");
+  data.balance!.checkpoint_id = 99;
+  data.balance!.remaining_microusd = 2200000;
+  await panel
+    .getByRole("button", { name: "Xác nhận số dư thực tế", exact: true })
+    .click();
+  await expect(panel.getByRole("alert")).toContainText("Mốc số dư đã thay đổi");
+  await panel
+    .getByRole("button", { name: "Cập nhật ví để đối chiếu", exact: true })
+    .click();
+  await expect(panel.getByTestId("balance-remaining")).toContainText(
+    "2,20 USD",
+  );
+});
+
+test("initial setup requires a Billing reason and then enables top-up", async ({
+  page,
+}) => {
+  const { panel } = await setup(page, (data) => {
+    data.balance = null;
+    data.checkpoints = [];
+    data.wallet_history.entries = [];
+  });
+  await expect(
+    panel.getByRole("button", { name: "Ghi nhận nạp thêm", exact: true }),
+  ).toBeDisabled();
+  await panel
+    .getByRole("button", { name: "Thiết lập số dư ban đầu", exact: true })
+    .click();
+  await panel.getByLabel("Số dư thực tế trên Billing (USD)").fill("5.00");
+  await expect(panel.getByLabel("Lý do đối chiếu (bắt buộc)")).toHaveAttribute(
+    "required",
+    "",
+  );
+  await panel
+    .getByLabel("Lý do đối chiếu (bắt buộc)")
+    .fill("Khởi tạo từ Billing");
+  await panel
+    .getByRole("button", { name: "Xác nhận số dư thực tế", exact: true })
+    .click();
+  await expect(panel.getByTestId("balance-remaining")).toContainText(
+    "5,00 USD",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Ghi nhận nạp thêm", exact: true }),
+  ).toBeEnabled();
+});
+
+test("mobile dark wallet is neutral, fits viewport and missing migration preserves cost statistics", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -222,19 +384,41 @@ test("mobile dark settings stay within viewport and missing migration does not r
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  const color = await panel
+    .getByTestId("wallet-balance-card")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(color).not.toBe("rgb(83, 57, 31)");
   await page.screenshot({
-    path: testInfo.outputPath("ai-cost-alerts-mobile-dark.png"),
+    path: testInfo.outputPath("ai-wallet-horizontal-mobile-dark.png"),
     fullPage: true,
   });
   data.schema_ready = false;
   await panel
-    .getByRole("button", { name: "Cập nhật thông tin cảnh báo", exact: true })
+    .getByRole("button", { name: "Tải lại thông tin ví", exact: true })
     .click();
   await expect(
     panel.getByText(/Cần chạy migration cảnh báo chi phí/),
   ).toBeVisible();
   await expect(page.getByTestId("cost-estimated")).toBeVisible();
   await expect(
-    panel.getByRole("button", { name: "Lưu thiết lập cảnh báo", exact: true }),
+    panel.getByRole("region", { name: "Ví số dư AI", exact: true }),
   ).toBeHidden();
+});
+
+test("wallet reads older history without invoking a model or writing data", async ({
+  page,
+}) => {
+  const { panel, writes } = await setup(page, (data) => {
+    data.wallet_history.next_cursor = "older-page";
+  });
+  await panel
+    .getByRole("button", { name: "Xem biến động cũ hơn", exact: true })
+    .click();
+  await expect(
+    panel.getByRole("region", { name: "Lịch sử biến động" }),
+  ).toContainText("Thiết lập số dư ban đầu");
+  await expect(
+    panel.getByRole("button", { name: "Xem biến động cũ hơn", exact: true }),
+  ).toBeHidden();
+  expect(writes).toHaveLength(0);
 });

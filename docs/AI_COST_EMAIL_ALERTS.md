@@ -1,45 +1,55 @@
-# AI cost email alerts and manual Billing checkpoints
+# AI wallet and cost alert email
 
-This feature keeps the existing work-report content deduplication, retry limits and uncertain-outcome gates. It adds metadata accounting and notifications; it does not add a daily stop limit or change report prompts/layout/detail.
+The wallet in **Chi phí AI → Ví số dư AI** follows the approved neutral horizontal layout. It keeps existing report-content deduplication, retry restrictions, uncertain-outcome gates and budgets. It does not change report prompts, content or layout, and does not initiate model calls or payments.
 
-## Balance source and accounting
+## Manual balance and wallet movements
 
-KPS does **not** fetch the prepaid credit balance from OpenAI Billing. The documented organization Costs API reports usage costs, not the current cash/credit balance: <https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs>.
+1. **Thiết lập số dư ban đầu / Đối chiếu số dư Billing**: enter the actual total shown in Billing and a reason. KPS records a new absolute reference and its difference from the previous estimate. Previous charges and manual movements remain intact.
+2. **Ghi nhận nạp thêm**: first complete the payment on OpenAI Billing, then enter only the amount added. For example, an estimated USD 1.20 plus a USD 10 payment becomes USD 11.20 before reservations. This is a record of a payment already made; it does not charge a card or send money to OpenAI.
+3. If KPS and Billing differ, reconcile again using the actual Billing total. For example, USD 11.20 reconciled to USD 10.95 records a USD -0.25 adjustment. No expense ledger row is edited or removed.
 
-In **Chi phí AI → Email cảnh báo và số dư AI ước tính**, enter the balance currently displayed in Billing. After a top-up, enter the **total balance after top-up**, not the top-up amount. Each submission appends an immutable checkpoint with server time, author, note and the current KPS charge-ledger total. It replaces the calculation's reference balance; it never adds the same deposit twice. Browser double-click/lost-response recovery reuses the same persisted request key and cannot reset the checkpoint after later spend.
+Top-ups calculate from the latest SERVER balance while holding the existing organization and budget-period settlement locks. Usage recorded after the form opened is deducted before adding the payment. The expected manual checkpoint prevents a stale form from overwriting a different manual movement. Reload and review a conflict before saving again.
 
-The displayed calculation is:
+Each manual movement appends a checkpoint containing kind, original input, previous balance, signed adjustment, resulting balance, charge-ledger reference, server time, author and encrypted note. UUID receipts are scoped to organization/environment and checked before stale-reference checks. Reusing the same receipt cannot add a top-up twice or erase later spend. Changing its amount, kind, author or note is rejected. Pending browser receipts are scoped to user/organization and survive reload; an uncertain response must be recovered before another movement.
 
-    estimated remaining = last manually entered balance − KPS charges recorded after that checkpoint
+The legacy `/checkpoints` endpoint retains absolute-balance semantics for compatibility; it never interprets an entered total as an incremental payment. New UI actions use `/wallet-transactions` with explicit kind and expected checkpoint.
+
+## Accuracy and history
+
+    estimated remaining = latest checkpoint balance − subsequent KPS charges
     estimated available = estimated remaining − reservations for running requests
 
-Amounts are stored in integer microUSD. Live reservations and charges lacking full measured usage are shown separately. A 7-day-old checkpoint is marked for another Billing check. Other applications/environments sharing Billing, expiring/free credits, refunds, price estimates and provider adjustments can make this estimate differ from the real Billing balance. Update the checkpoint after checking Billing. This is a reminder aid, not an authoritative balance or an enforceable credit limit.
+Amounts are stored and calculated as integer microUSD. Wallet and email presentation uses two decimals; rounding does not modify recorded charges, balances or alert thresholds. The full cost dashboard retains its more precise expense presentation.
 
-The gateway appends an `ai_cost_charge_entries` row in the same transaction as each settlement, keyed by usage record plus reservation version. Successful calls, known failures and stale conservative settlements are covered; cache reads and domain rejection do not charge again. All features using this gateway are included, scoped to organization and environment. The hook does not change existing budget math or execution decisions. Multiple paid executions sharing one overwritten usage row remain separate ledger entries. A multi-attempt request with incomplete earlier usage is conservatively marked uncertain.
+Top-ups preserve the last actual Billing verification time and any charge uncertainty since that verification. Only reconciliation renews the Billing verification reference. After seven days, the UI recommends another check. Reservations are shown separately and are not treated as spent money.
 
-No historical attempt costs are invented or backfilled. For the anomaly baseline only, old usage records with no ledger row contribute their last recorded estimate. A manually entered checkpoint starts against the new ledger at the instant it is saved. Checkpoints lock the same environment's budget periods before taking the ledger reference, so in-flight settlements are accounted for on one side of the checkpoint.
+History merges immutable charges and manual movements, paged by stable ledger sequence and checkpoint ID (20 entries per page). It shows actor, time, note and before/after balance where known. Earlier charges before wallet setup have no invented remaining balance. Legacy checkpoints lacking adjustment metadata show the absolute reference without inventing a delta. Organization and deployment environment scope every history query. Read endpoints use private/no-store responses.
 
-## Alert rules and recipients
+KPS does not synchronize the prepaid credit balance from OpenAI Billing. Shared balances used by other apps/environments, expiring credit, refunds, provider adjustments and estimated pricing can cause differences. Manual reconciliation restores the reference at save time; future deductions remain estimates. Neither wallet reads nor movements invoke AI or send email themselves.
 
-Alerts default **off** per organization/environment. Authorized company-wide AI cost managers (Owner/Admin/Executive Assistant with the existing AI and report permissions) can configure them. Recipients are automatically the active Admin and Executive Assistant users in that organization with real registered email addresses and the same company-wide AI cost access. Owner is not added solely for being Owner. Duplicate addresses receive one copy. Each message is individual; no recipient list is disclosed in CC/BCC.
+## Cost ledger and access
 
-Defaults, editable in the UI:
+The existing gateway appends one `ai_cost_charge_entries` row per usage record/reservation version within its settlement transaction. Cached results and domain-level rejections do not append another charge. Multiple executions sharing a usage record remain separate charge entries; missing earlier usage remains marked uncertain. This change leaves gateway execution decisions and deduplication code untouched.
 
-- Daily anomaly minimum: USD 1; multiplier: 3× the mean of the previous seven completed Vietnam calendar days. Both conditions must be met. If fewer than three days contain spend, use the absolute USD threshold and explain the limited baseline in the email.
-- After a daily anomaly, send another alert only when spend doubles since the prior alert and at least 60 minutes have elapsed; at most three anomaly alerts per Vietnam day.
-- Low estimated available balance: USD 5; critical: USD 2. Send once per level/checkpoint. Jumping directly below critical produces one critical notification; it does not also send a lower warning.
+Wallet access uses the existing company-wide AI cost permissions and Owner/Admin/Executive Assistant gate. It does not grant access to HR or staff. Alert email recipients remain active Admin and Executive Assistant users with valid registered emails and company-wide cost access; Owner is not added just because of the Owner role. Duplicate email addresses receive one copy, with no recipient list in CC/BCC.
 
-Emails contain the rule, recorded day cost/baseline when relevant, checkpoint time, estimated balance, reservations, uncertainty amounts and a first-party link back to Chi phí AI. They explicitly state that the balance is estimated and that this is not a determination of duplicate activity. No model is invoked to detect, compose or send alerts.
+## Alert behavior
 
-The existing Gmail connection, encrypted outbox, retry policy and unknown-send handling are reused. Authorization, environment, recipient email, connection revision and enabled state are rechecked before sending. Unknown mail outcomes are not automatically resent. A new Billing checkpoint cancels unsent low-balance warnings from the previous checkpoint. Disabling alerts pauses their pending mail; re-enabling does not send alerts from a previous activation. The UI shows accepted/attention counts; provider acceptance does not prove inbox delivery or reading.
+Alerts default **off**. The settings and delivery history remain below the wallet in a collapsible section. Defaults can be changed:
+
+- Daily anomaly: at least USD 1 and 3× the average of the previous seven completed Vietnam calendar days. With fewer than three active days, use the absolute threshold and explain this in the email.
+- Repeat daily anomaly only after spend doubles, at least 60 minutes later, and at most three times/day.
+- Estimated available balance warning at USD 5; critical at USD 2. Each level sends once per checkpoint; entering critical directly does not additionally send the lower warning.
+
+A new manual reference suppresses unsent low-balance messages from an older checkpoint. Existing outbox, Gmail integration, recipient rechecks, delivery rules and unknown-send handling are retained. Alerts do not stop AI processing. Email is composed from saved metadata, without model calls, and identifies the balance as an estimate.
 
 ## Rollout
 
-1. Review/merge the PR through staging, then run migration `2026_12_04_000000_create_ai_cost_alerts.php` using the existing migration tool or `php artisan migrate --force`. It creates five additive tables. No permission seeder or new key/package is required.
-2. Deploy and restart the service/worker using the existing deployment flow. Before the migration exists, the cost page remains readable and the monitor is a no-op. Do not remove populated history to roll back; turn alerts off instead.
-3. The independent supervised checker defaults to `AI_COST_ALERTS_SCHEDULER_MODE=embedded`. It checks at roughly 5-minute intervals, with bounded mail processing. For a separate scheduler use `external` plus Laravel scheduling; `off` disables automatic checking. Never run both scheduling modes. Suspended/free service instances and mail/provider problems can delay checking/delivery.
-4. Confirm the existing Gmail integration is connected, open the alert settings, inspect the automatically selected recipients, set thresholds, enter a fresh Billing checkpoint and explicitly enable alerts.
+1. Review/merge via staging. Run both additive migrations through the existing migration tool or `php artisan migrate --force`: `2026_12_04_000000_create_ai_cost_alerts.php` creates five tables; `2026_12_04_010000_add_ai_wallet_transactions.php` adds wallet audit columns and a ledger sequence index. If the first migration was already applied, run only the pending extension; do not re-create tables.
+2. Both migrations are in the reviewed bootstrap manifest (steps 49–50) and acceptance-fixture schema checks. Missing wallet columns leave existing report/cost functionality available and the alert checker a no-op. Older backend responses during separate frontend/backend deployments display the migration message instead of crashing the cost page.
+3. Deploy/restart through the existing flow. No new package, key or external paid service is needed. The existing independent checker defaults to `AI_COST_ALERTS_SCHEDULER_MODE=embedded` and checks about every five minutes. Use `external` with Laravel scheduling or `off` if required; do not run both schedulers. Suspended instances or provider failures can delay mail.
+4. Check Gmail connection and recipients, initialize/reconcile the actual Billing balance, set thresholds and explicitly enable alerts.
 
-`php artisan ai-cost-alerts:tick` performs checks **and may send configured alert emails**. It does not call OpenAI. Do not use it as a read-only production test. Opening/reloading the UI is read-only; saving a checkpoint or settings does not itself send mail. No production mail or paid model calls were used in regression testing.
+`php artisan ai-cost-alerts:tick` can send configured alert email; it is not a read-only production test. Opening/reloading the wallet is read-only. Do not roll back populated financial audit columns or tables; the migrations refuse that rollback. Disable alerts when needed.
 
-The five tables are `ai_cost_charge_entries`, `ai_cost_alert_settings`, `ai_cost_balance_checkpoints`, `ai_cost_alerts`, and `ai_cost_alert_deliveries`. Financial snapshots/notes and mail payloads are encrypted where they contain message text. History and estimates are scoped by organization/environment and use the existing company-wide AI-cost permission gates.
+Regression tests use fake outgoing HTTP, isolated SQLite and mocked browser APIs. No production data, real mail, paid AI calls, merges or deployments are performed as part of verification.

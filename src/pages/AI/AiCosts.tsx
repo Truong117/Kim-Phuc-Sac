@@ -57,7 +57,7 @@ export default function AiCosts() {
             {t("freeRefresh")}
           </p>
         </div>
-        {data && <AiCostAlerts />}
+        <AiCostAlerts />
         <ComponentCard title={t("filters")}>
           <form
             onSubmit={(event) => {
