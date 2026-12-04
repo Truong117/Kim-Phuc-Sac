@@ -67,14 +67,10 @@ class WorkReportRegenerationService
             } else {
                 $inputs = $this->analyses->inputsFor($source->snapshot, $settings, $feedback);
             }
-            $identity = [$source->scope_hash, $source->source_hash, $source->snapshot['period'], $source->department_id, $settings, $feedback];
-            if ($summaryOnly) {
-                $identity[] = ['summary-only', $source->id];
-            }
-            $fingerprint = WorkReportSnapshot::hash($identity);
-            $run = WorkReportAnalysis::query()->where('organization_id', $source->organization_id)
-                ->whereIn('status', ['pending', 'running'])
-                ->whereHas('revisionRecord', fn ($q) => $q->where('fingerprint', $fingerprint))->lockForUpdate()->first();
+            $preserved = $summaryOnly ? collect($reusedUnits) : null;
+            $fingerprint = WorkReportAnalysisIdentity::fingerprint($source, $settings, $feedback, $preserved);
+            $run = $this->analyses->equivalent($viewer, $source->snapshot, $source->source_hash,
+                $source->department_id, $settings, $feedback, $preserved);
             $reused = $run !== null;
             if ($run !== null) {
                 $this->analyses->show($viewer, (int) $run->id);
@@ -95,6 +91,9 @@ class WorkReportRegenerationService
                     'parent_analysis_id' => $source->id, 'root_analysis_id' => $root, 'revision_number' => $number,
                     'fingerprint' => $fingerprint, 'review_feedback' => $feedback,
                 ]);
+                if (! $summaryOnly) {
+                    $reusedUnits = $this->analyses->reusableInputs($viewer, $run, $inputs);
+                }
                 $this->analyses->initializeUnits($run, $inputs, $reusedUnits);
             }
 

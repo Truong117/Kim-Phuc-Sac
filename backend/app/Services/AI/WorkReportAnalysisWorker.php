@@ -22,13 +22,6 @@ class WorkReportAnalysisWorker
     {
         $candidate = WorkReportAnalysisUnit::query()->findOrFail($unitId);
         $run = WorkReportAnalysis::query()->findOrFail($candidate->work_report_analysis_id);
-        if ($candidate->status === 'pending' && $candidate->attempts >= $run->analysis_config['unit_attempts']) {
-            WorkReportAnalysisUnit::query()->whereKey($unitId)->where('status', 'pending')
-                ->update(['status' => 'failed', 'error_code' => 'AI_ATTEMPTS_EXHAUSTED']);
-            $this->settle((int) $run->id);
-
-            return;
-        }
         $token = (string) Str::uuid();
         $claimed = WorkReportAnalysisUnit::query()->whereKey($unitId)->where('status', 'pending')->update([
             'status' => 'running', 'lease_token' => $token,
@@ -86,7 +79,7 @@ class WorkReportAnalysisWorker
                 foreach ($parts as $part) {
                     array_push($allowed, ...$part->input['reports']);
                 }
-                unset($input['_source_unit_ids']);
+                unset($input['_source_unit_ids'], $input['_reused_from_usage_record_id']);
             } else {
                 $allowed = $input['reports'];
                 if (! isset($input['daily_documents'])) {
@@ -97,7 +90,7 @@ class WorkReportAnalysisWorker
                     $input['source_scope'] = $this->coversEmployeeSources($run->snapshot, $input['employee_id'], $allowed) ? 'complete' : 'partial';
                 }
                 unset($input['reports']);
-                unset($input['_reused_from_unit_id']);
+                $input = WorkReportAnalysisIdentity::input($input);
             }
             // Rebind current facts from the immutable snapshot; input text cannot override them.
             $input = [...$input, ...WorkReportSalesContext::fields($run->snapshot, $run->analysis_config,
@@ -109,10 +102,22 @@ class WorkReportAnalysisWorker
             if (strlen(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > $limit) {
                 throw new AiGatewayException('AI_REDUCE_SCOPE', 'Summary exceeds operational limit; reduce scope.');
             }
-            $runReservation = $this->reserveBudget($run, $summaryUnit);
-            WorkReportAnalysis::query()->whereKey($run->id)->whereIn('status', ['pending', 'running'])->update(['status' => 'running']);
-            $stage = 'provider';
-            $response = $this->provider->analyze($run, $unit, $input);
+            // Exact cache hits are free and must be readable even when no budget
+            // remains for fresh calls. Domain validation/evidence binding still run.
+            $response = $run->analysis_config['driver'] === 'openai' ? $this->provider->cached($run, $unit, $input) : null;
+            if ($response === null) {
+                if ($unit->attempts > $run->analysis_config['unit_attempts']) {
+                    throw new AiGatewayException('AI_ATTEMPTS_EXHAUSTED', 'Content attempts have been exhausted.', noExecution: true);
+                }
+                $runReservation = $this->reserveBudget($run, $summaryUnit);
+                WorkReportAnalysis::query()->whereKey($run->id)->whereIn('status', ['pending', 'running'])->update(['status' => 'running']);
+                $stage = 'provider';
+                $response = $this->provider->analyze($run, $unit, $input);
+                if (($response['cached'] ?? false) && $runReservation > 0) {
+                    $this->refundReservation((int) $run->id, $runReservation);
+                    $runReservation = 0;
+                }
+            }
             $stage = 'bind_evidence';
             $response['result'] = WorkReportEvidence::bind($response['result'], $allowed, $input);
             $stage = 'validate_output';
@@ -140,6 +145,7 @@ class WorkReportAnalysisWorker
                 if ($locked !== null) {
                     $locked->update([
                         'status' => 'completed', 'result' => $response['result'], 'error_code' => null,
+                        'input' => ($response['cached'] ?? false) ? [...$locked->input, '_reused_from_usage_record_id' => $response['usage_record_id']] : $locked->input,
                         'ai_usage_record_id' => $response['usage_record_id'],
                         'input_tokens' => $locked->attempts > 1 ? null : $response['input_tokens'],
                         'output_tokens' => $locked->attempts > 1 ? null : $response['output_tokens'],
@@ -163,7 +169,8 @@ class WorkReportAnalysisWorker
                 if ($lockedUnit === null) {
                     return;
                 }
-                $changes = ['status' => 'failed', 'error_code' => $code, 'leased_until' => null];
+                $wait = $code === 'AI_DUPLICATE_IN_PROGRESS' && ! $this->analyses->synchronousQueue();
+                $changes = ['status' => $wait ? 'pending' : 'failed', 'error_code' => $wait ? null : $code, 'leased_until' => null];
                 if ($noExecution) {
                     // Only a proven rejection before model execution can refund an attempt.
                     // Timeouts, 5xx and validation errors retain their conservative accounting.
@@ -172,7 +179,17 @@ class WorkReportAnalysisWorker
                         (int) $lockedRun->reserved_cost_microusd - $runReservation)]);
                 }
                 $lockedUnit->update($changes);
+                if ($wait) {
+                    DB::afterCommit(fn () => $this->analyses->dispatchUnit((int) $lockedUnit->id, 15));
+                }
             });
+            if ($code === 'AI_DUPLICATE_IN_PROGRESS') {
+                if ($this->analyses->synchronousQueue()) {
+                    $this->settle((int) $run->id);
+                }
+
+                return;
+            }
             // No report/provider payload or exception message enters application logs.
             Log::warning('Work report AI unit failed', ['analysis_id' => $run->id, 'unit_id' => $unit->id, 'error_code' => $code,
                 'validation_stage' => $stage,
@@ -180,6 +197,14 @@ class WorkReportAnalysisWorker
             ]);
         }
         $this->settle((int) $run->id);
+    }
+
+    private function refundReservation(int $runId, int $amount): void
+    {
+        DB::transaction(function () use ($runId, $amount): void {
+            $run = WorkReportAnalysis::query()->lockForUpdate()->findOrFail($runId);
+            $run->update(['reserved_cost_microusd' => max(0, (int) $run->reserved_cost_microusd - $amount)]);
+        });
     }
 
     private function reserveBudget(WorkReportAnalysis $run, bool $summary): int

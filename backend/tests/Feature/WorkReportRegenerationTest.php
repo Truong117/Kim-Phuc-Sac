@@ -6,6 +6,7 @@ use App\Jobs\GenerateWorkReportAnalysis;
 use App\Models\User;
 use App\Models\WorkReportAnalysis;
 use App\Services\AI\WorkReportAnalysisOutput;
+use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportAnalysisWorker;
 use App\Services\AI\WorkReportRegenerationService;
 use Carbon\CarbonImmutable;
@@ -69,25 +70,24 @@ class WorkReportRegenerationTest extends TestCase
         return $this->postJson($this->root.'/'.$this->source.'/regenerate', ['idempotency_key' => $key ?? (string) Str::uuid(), 'review_feedback' => $feedback]);
     }
 
-    public function test_new_run_preserves_source_and_canonical_cache_and_supports_deliberate_next_version(): void
+    public function test_unchanged_requests_reuse_completed_source_and_changed_feedback_gets_one_revision(): void
     {
         $before = DB::table('work_report_analyses')->find($this->source);
-        $old = WorkReportAnalysis::findOrFail($this->source);
         $key = (string) Str::uuid();
-        $new = $this->regenerate($key)->assertAccepted()->assertJsonPath('data.status', 'completed')
-            ->assertJsonPath('data.revision.parent_id', $this->source)->assertJsonPath('data.revision.number', 2)->json('data.id');
-        $this->assertNotSame($this->source, $new);
-        $this->assertSame((array) $before, (array) DB::table('work_report_analyses')->find($this->source));
-        $run = WorkReportAnalysis::findOrFail($new);
-        $this->assertSame($old->snapshot, $run->snapshot);
-        $this->assertSame($old->source_hash, $run->source_hash);
-        $this->assertEquals($old->captured_at, $run->captured_at);
-        $this->postJson($this->root, ['end_date' => '2026-11-01', 'days' => 1])->assertAccepted()->assertJsonPath('data.id', $this->source);
-        $this->regenerate($key)->assertAccepted()->assertJsonPath('data.id', $new);
+        $this->regenerate($key)->assertAccepted()->assertJsonPath('data.id', $this->source)
+            ->assertJsonPath('operation.reused_existing', true);
+        $this->regenerate($key)->assertAccepted()->assertJsonPath('data.id', $this->source);
+        $this->regenerate()->assertAccepted()->assertJsonPath('data.id', $this->source);
+        $this->assertEquals($before, DB::table('work_report_analyses')->find($this->source));
+        $this->assertDatabaseCount('work_report_analyses', 1);
         $this->travel(61)->seconds();
-        $this->regenerate()->assertAccepted()->assertJsonPath('data.revision.number', 3);
-        $this->assertDatabaseCount('work_report_analyses', 3);
-        $this->assertDatabaseCount('work_report_regeneration_requests', 2);
+        $new = $this->regenerate(feedback: 'Làm rõ tiến độ')->assertAccepted()
+            ->assertJsonPath('data.revision.number', 2)->json('data.id');
+        $this->regenerate(feedback: '  Làm rõ tiến độ  ')->assertAccepted()->assertJsonPath('data.id', $new)
+            ->assertJsonPath('operation.reused_existing', true);
+        $this->postJson($this->root, ['end_date' => '2026-11-01', 'days' => 1])->assertAccepted()->assertJsonPath('data.id', $this->source);
+        $this->assertDatabaseCount('work_report_analyses', 2);
+        $this->assertDatabaseCount('work_report_regeneration_requests', 4);
         Http::assertNothingSent();
     }
 
@@ -115,10 +115,10 @@ class WorkReportRegenerationTest extends TestCase
     {
         $admin = $this->member('ADMIN');
         Queue::fake();
-        $one = $this->regenerate()->assertAccepted()->json('data.id');
+        $one = $this->regenerate(feedback: 'Nhấn mạnh tiến độ')->assertAccepted()->json('data.id');
         $this->app['auth']->forgetGuards();
         $this->actingAs($admin, 'web');
-        $two = $this->regenerate()->assertAccepted()->assertJsonPath('operation.reused_existing', true)->json('data.id');
+        $two = $this->regenerate(feedback: 'Nhấn mạnh tiến độ')->assertAccepted()->assertJsonPath('operation.reused_existing', true)->json('data.id');
         $this->assertSame($one, $two);
         $this->assertDatabaseCount('work_report_analyses', 2);
         $this->assertDatabaseCount('work_report_regeneration_requests', 2);
@@ -164,7 +164,7 @@ class WorkReportRegenerationTest extends TestCase
     public function test_permissions_scope_membership_and_foreign_ids_are_rechecked_for_create_and_lookup(): void
     {
         $key = (string) Str::uuid();
-        $this->regenerate($key)->assertAccepted();
+        $this->regenerate($key, 'Làm rõ tiến độ')->assertAccepted();
         $admin = $this->member('ADMIN');
         $this->app['auth']->forgetGuards();
         $this->actingAs($admin, 'web')->getJson($this->root.'/regenerations/'.$key)->assertNotFound();
@@ -188,7 +188,7 @@ class WorkReportRegenerationTest extends TestCase
     public function test_default_preserves_completed_result_while_latest_attempt_is_pending_or_failed(): void
     {
         Queue::fake();
-        $id = $this->regenerate()->assertAccepted()->json('data.id');
+        $id = $this->regenerate(feedback: 'Làm rõ tiến độ')->assertAccepted()->json('data.id');
         $path = $this->root.'/preview?end_date=2026-11-01&days=1';
         $this->getJson($path)->assertOk()->assertJsonPath('data.run.id', $this->source)
             ->assertJsonPath('data.latest_attempt.id', $id)->assertJsonPath('data.latest_attempt.status', 'pending');
@@ -221,7 +221,7 @@ class WorkReportRegenerationTest extends TestCase
             throw new \RuntimeException('Synthetic allocation interruption');
         });
         try {
-            app(WorkReportRegenerationService::class)->create($this->owner, $this->source, (string) Str::uuid(), null);
+            app(WorkReportRegenerationService::class)->create($this->owner, $this->source, (string) Str::uuid(), 'Làm rõ tiến độ');
             $this->fail('Expected rollback');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Synthetic allocation interruption', $exception->getMessage());
@@ -234,7 +234,7 @@ class WorkReportRegenerationTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_partial_source_creates_all_fresh_parts_and_history_prevents_m24_rollback(): void
+    public function test_partial_source_is_preserved_without_allocating_fresh_attempts_and_history_prevents_rollback(): void
     {
         $source = WorkReportAnalysis::findOrFail($this->source);
         $source->update(['status' => 'partial', 'result' => null]);
@@ -245,8 +245,9 @@ class WorkReportRegenerationTest extends TestCase
         $this->assertSame($before, $source->units()->get()->toJson());
         $run = WorkReportAnalysis::findOrFail($id);
         $this->assertSame(2, $run->units()->count());
-        $this->assertSame(0, $run->units()->sum('attempts'));
-        $this->assertSame(0, $run->units()->whereNotNull('result')->count());
+        $this->assertSame($this->source, $id);
+        $this->assertSame(1, $run->units()->where('status', 'completed')->count());
+        Queue::assertNothingPushed();
         $migration = require database_path('migrations/2026_11_02_010000_create_work_report_regeneration_tables.php');
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Cannot drop persisted analysis revision history');
@@ -289,5 +290,134 @@ class WorkReportRegenerationTest extends TestCase
         $this->postJson($path, ['idempotency_key' => (string) Str::uuid(), 'summary_only' => true])->assertUnprocessable();
         $this->assertDatabaseCount('work_report_analyses', 1);
         Http::assertNothingSent();
+    }
+
+    public function test_same_content_is_reused_across_managers_and_day_week_month_periods(): void
+    {
+        $admin = $this->member('ADMIN');
+        $service = app(WorkReportAnalysisService::class);
+        $revisions = app(WorkReportRegenerationService::class);
+        foreach ([1, 7, 30] as $days) {
+            $run = $service->request($this->owner, '2026-11-01', $days, null);
+            $before = DB::table('work_report_analyses')->count();
+            $this->app['auth']->forgetGuards();
+            $this->actingAs($admin, 'web');
+            $same = $revisions->create($admin, $run->id, (string) Str::uuid(), null);
+            $this->assertSame($run->id, $same['data']['id']);
+            $this->assertTrue($same['operation']['reused_existing']);
+            $this->assertSame($before, DB::table('work_report_analyses')->count());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_same_feedback_completed_revision_is_reused_across_managers_and_new_uuids(): void
+    {
+        $first = $this->regenerate(feedback: 'Làm rõ công việc đang chờ')->assertAccepted()->json('data.id');
+        $before = WorkReportAnalysis::findOrFail($first)->units->toJson();
+        $admin = $this->member('ADMIN');
+        Queue::fake();
+        $this->actingAs($admin, 'web');
+        $result = app(WorkReportRegenerationService::class)->create($admin, $this->source, (string) Str::uuid(), 'Làm rõ công việc đang chờ');
+        $this->assertSame($first, $result['data']['id']);
+        $this->assertTrue($result['operation']['reused_existing']);
+        $this->assertSame($before, WorkReportAnalysis::findOrFail($first)->units->toJson());
+        $this->assertDatabaseCount('work_report_analyses', 2);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_unknown_partial_result_cannot_be_reset_by_retry_or_a_new_regeneration_uuid(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $source->update(['status' => 'partial', 'result' => null]);
+        $source->units()->where('unit_key', 'summary')->update(['status' => 'failed', 'result' => null, 'error_code' => 'AI_OUTCOME_UNKNOWN', 'attempts' => 1]);
+        $before = $source->units()->get()->toJson();
+        Queue::fake();
+        $this->getJson($this->root.'/'.$this->source)->assertOk()->assertJsonPath('data.can_retry', false);
+        $this->postJson($this->root.'/'.$this->source.'/retry')->assertAccepted()->assertJsonPath('data.status', 'partial');
+        $this->regenerate()->assertAccepted()->assertJsonPath('data.id', $this->source)->assertJsonPath('operation.reused_existing', true);
+        $this->assertSame($before, $source->units()->get()->toJson());
+        $this->assertDatabaseCount('work_report_analyses', 1);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_changed_sources_cannot_reset_unchanged_employee_attempts_and_known_success_is_kept(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $oldLeaf = $source->units()->where('unit_key', 'like', 'employee:%')->firstOrFail();
+        $oldLeaf->update(['status' => 'failed', 'result' => null, 'error_code' => 'AI_INVALID_SCHEMA', 'attempts' => 2]);
+        $source->update(['status' => 'partial', 'result' => null]);
+        Queue::fake();
+        $service = app(WorkReportAnalysisService::class);
+        foreach (['B', 'C'] as $letter) {
+            $staff = $this->member('OFFICE_STAFF');
+            $this->extraReport($staff, 'Công việc '.$letter);
+            $run = $service->request($this->owner, '2026-11-01', 1, null);
+            $leaf = $run->units()->where('unit_key', 'like', 'employee:'.$this->staff->id.':%')->firstOrFail();
+            $this->assertSame(2, $leaf->attempts);
+            $this->assertSame(2, $leaf->input['_previous_attempts']);
+            app(WorkReportAnalysisWorker::class)->process($leaf->id);
+            $this->assertSame('AI_ATTEMPTS_EXHAUSTED', $leaf->refresh()->error_code);
+            $this->assertSame(2, $leaf->attempts);
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_new_source_retains_unknown_employee_outcome_without_dispatching_it_again(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $source->units()->where('unit_key', 'like', 'employee:%')->update([
+            'status' => 'failed', 'result' => null, 'error_code' => 'AI_TIMEOUT', 'attempts' => 1,
+        ]);
+        $source->update(['status' => 'partial', 'result' => null]);
+        $this->extraReport($this->member('OFFICE_STAFF'), 'Nguồn mới của nhân viên khác');
+        Queue::fake();
+        $run = app(WorkReportAnalysisService::class)->request($this->owner, '2026-11-01', 1, null);
+        $leaf = $run->units()->where('unit_key', 'like', 'employee:'.$this->staff->id.':%')->firstOrFail();
+        $this->assertSame('failed', $leaf->status);
+        $this->assertSame('AI_OUTCOME_REVIEW_REQUIRED', $leaf->error_code);
+        Queue::assertNotPushed(GenerateWorkReportAnalysis::class, fn ($job) => $job->unitId === $leaf->id);
+        Http::assertNothingSent();
+    }
+
+    public function test_reuse_search_does_not_lose_older_success_when_latest_run_has_a_failed_copy(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $original = $source->units()->where('unit_key', 'like', 'employee:%')->firstOrFail();
+        Queue::fake();
+        $service = app(WorkReportAnalysisService::class);
+        $this->extraReport($this->member('OFFICE_STAFF'), 'Nguồn B');
+        $middle = $service->request($this->owner, '2026-11-01', 1, null);
+        $middle->units()->where('unit_key', 'like', 'employee:'.$this->staff->id.':%')->update(['status' => 'failed', 'result' => null, 'error_code' => 'AI_INVALID_SCHEMA']);
+        $this->extraReport($this->member('OFFICE_STAFF'), 'Nguồn C');
+        $last = $service->request($this->owner, '2026-11-01', 1, null);
+        $reused = $last->units()->where('unit_key', 'like', 'employee:'.$this->staff->id.':%')->firstOrFail();
+        $this->assertSame('completed', $reused->status);
+        $this->assertSame($original->id, $reused->input['_reused_from_unit_id']);
+        $this->assertSame($original->result, $reused->result);
+        $this->assertSame(0, $reused->attempts);
+    }
+
+    public function test_summary_only_dedup_preserves_employee_identity_and_cannot_replace_a_full_regeneration(): void
+    {
+        $service = app(WorkReportRegenerationService::class);
+        $summary = $service->create($this->owner, $this->source, (string) Str::uuid(), 'Làm rõ vấn đề chờ', true);
+        $same = $service->create($this->owner, $summary['data']['id'], (string) Str::uuid(), 'Làm rõ vấn đề chờ', true);
+        $this->assertSame($summary['data']['id'], $same['data']['id']);
+        $this->assertTrue($same['operation']['reused_existing']);
+        $full = $service->create($this->owner, $this->source, (string) Str::uuid(), 'Làm rõ vấn đề chờ');
+        $this->assertNotSame($summary['data']['id'], $full['data']['id']);
+        $this->assertFalse($full['operation']['reused_existing']);
+        $this->assertSame($full['data']['id'], $service->create($this->owner, $this->source, (string) Str::uuid(), 'Làm rõ vấn đề chờ')['data']['id']);
+        $this->assertDatabaseCount('work_report_analyses', 3);
+        Http::assertNothingSent();
+    }
+
+    private function extraReport(User $user, string $content): void
+    {
+        $membership = $user->organizationMemberships()->firstOrFail();
+        $report = DB::table('daily_reports')->insertGetId(['organization_id' => $membership->organization_id,
+            'user_id' => $user->id, 'report_date' => '2026-11-01', 'locked_at' => '2026-11-01 16:00:00', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('daily_report_items')->insert(['daily_report_id' => $report, 'content' => $content, 'result' => '',
+            'status' => 'COMPLETED', 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()]);
     }
 }

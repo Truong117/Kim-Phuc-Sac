@@ -77,16 +77,10 @@ class WorkReportAnalysisService
         $inputs = $this->inputsFor($snapshot, $settings);
         $key = WorkReportSnapshot::hash([$snapshot['scope'], $snapshot['period'], $department, $capture['source_hash'], WorkReportBudgetPolicy::contentSettings($settings)]);
         $run = DB::transaction(function () use ($viewer, $snapshot, $capture, $settings, $inputs, $key, $department, $end, $days): WorkReportAnalysis {
-            // Retain pre-fix canonical cache entries when only the operational monthly cap changed.
-            // Explicit revisions have their own identity and must never replace the canonical run.
-            $legacy = WorkReportAnalysis::query()->where('organization_id', $snapshot['scope']['organization_id'])
-                ->where('scope_hash', WorkReportSnapshot::hash($snapshot['scope']))
-                ->where('source_hash', $capture['source_hash'])->where('end_date', $end)->where('days', $days)
-                ->where('department_id', $department)->whereDoesntHave('revisionRecord')->latest('id')->get()
-                ->first(fn ($candidate) => WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($candidate->analysis_config))
-                    === WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($settings)));
-            if ($legacy !== null) {
-                return $legacy;
+            DB::table('organizations')->where('id', $snapshot['scope']['organization_id'])->lockForUpdate()->firstOrFail();
+            $equivalent = $this->equivalent($viewer, $snapshot, $capture['source_hash'], $department, $settings, null);
+            if ($equivalent !== null) {
+                return $equivalent;
             }
             $run = WorkReportAnalysis::query()->createOrFirst(['cache_key' => $key], [
                 'organization_id' => $snapshot['scope']['organization_id'], 'requested_by_user_id' => $viewer->id,
@@ -107,10 +101,17 @@ class WorkReportAnalysisService
 
     public function initializeUnits(WorkReportAnalysis $run, array $inputs, array $reused = []): void
     {
+        $history = $this->inputHistory($run, $inputs);
         foreach ($inputs as $index => $input) {
             $source = $reused[$index] ?? null;
+            $prior = $source === null ? ($history[$index] ?? null) : null;
+            if ($prior !== null) {
+                $input = [...$input, '_previous_attempts' => $prior['attempts'], '_previous_unit_id' => $prior['unit_id']];
+            }
             $run->units()->create(['unit_key' => 'employee:'.$input['employee_id'].':'.$index,
                 'input' => $source === null ? $input : [...$input, '_reused_from_unit_id' => $source->id],
+                ...($prior === null ? [] : ['attempts' => min(255, $prior['attempts']),
+                    ...($prior['uncertain'] ? ['status' => 'failed', 'error_code' => 'AI_OUTCOME_REVIEW_REQUIRED'] : [])]),
                 ...($source === null ? [] : ['status' => 'completed', 'result' => $source->result,
                     'ai_usage_record_id' => $source->ai_usage_record_id,
                     'input_tokens' => 0, 'output_tokens' => 0, 'cost_microusd' => 0])]);
@@ -118,38 +119,83 @@ class WorkReportAnalysisService
         $run->units()->create(['unit_key' => 'summary', 'status' => 'waiting', 'input' => []]);
         DB::afterCommit(function () use ($run, $reused): void {
             $this->dispatchPending($run);
-            if ($reused !== []) {
+            if ($reused !== [] || ! $run->units()->where('unit_key', 'like', 'employee:%')->where('status', 'pending')->exists()) {
                 app(WorkReportAnalysisWorker::class)->settle((int) $run->id);
             }
         });
     }
 
-    /** Reuse exact, validated inputs under the same contract; generation caps may differ. */
-    private function reusableInputs(User $viewer, WorkReportAnalysis $run, array $inputs): array
+    /** Caller holds the organization's allocation lock; no provider runs in this transaction. */
+    public function equivalent(User $viewer, array $snapshot, string $sourceHash, ?int $department, array $settings, ?string $feedback, ?Collection $preserved = null): ?WorkReportAnalysis
     {
-        $previous = WorkReportAnalysis::query()->where('organization_id', $run->organization_id)
+        $contract = WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($settings));
+        $candidates = WorkReportAnalysis::query()->where('organization_id', $snapshot['scope']['organization_id'])
+            ->where('scope_hash', WorkReportSnapshot::hash($snapshot['scope']))->where('source_hash', $sourceHash)
+            ->where('end_date', $snapshot['period']['end_date'])->where('days', $snapshot['period']['days'])
+            ->where('department_id', $department)->with('revisionRecord')
+            ->orderByRaw("CASE WHEN status = 'completed' THEN 0 WHEN status IN ('pending', 'running') THEN 1 ELSE 2 END")
+            ->latest('id')->get()->sortBy(fn ($candidate) => [
+                $candidate->status === 'completed' ? 0 : (in_array($candidate->status, ['pending', 'running'], true) ? 1 : 2),
+                $candidate->revisionRecord === null ? 0 : 1, -(int) $candidate->id,
+            ]);
+        foreach ($candidates as $candidate) {
+            if ($contract !== WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($candidate->analysis_config))
+                || WorkReportAnalysisIdentity::feedback($candidate->revisionRecord?->review_feedback) !== WorkReportAnalysisIdentity::feedback($feedback)) {
+                continue;
+            }
+            if ($preserved === null) {
+                if (! WorkReportAnalysisIdentity::full($candidate)) {
+                    continue;
+                }
+            } else {
+                $leaves = $candidate->units()->where('unit_key', 'like', 'employee:%')->get();
+                if ($leaves->isEmpty() || $leaves->contains(fn ($u) => $u->status !== 'completed')
+                    || WorkReportAnalysisIdentity::employees($leaves) !== WorkReportAnalysisIdentity::employees($preserved)) {
+                    continue;
+                }
+            }
+
+            return $this->show($viewer, (int) $candidate->id);
+        }
+
+        return null;
+    }
+
+    /** Reuse exact, validated inputs under the same contract, preferring recent results. */
+    public function reusableInputs(User $viewer, WorkReportAnalysis $run, array $inputs): array
+    {
+        $previousRuns = WorkReportAnalysis::query()->where('organization_id', $run->organization_id)
             ->where('scope_hash', $run->scope_hash)->where('end_date', $run->end_date->toDateString())
             ->where('days', $run->days)->where('department_id', $run->department_id)
-            ->where('id', '<', $run->id)->whereIn('status', ['completed', 'partial'])->latest('id')->first();
-        if ($previous === null || $this->reuseContractHash($previous->analysis_config) !== $this->reuseContractHash($run->analysis_config)) {
-            return [];
-        }
-        try {
-            $previous = $this->show($viewer, (int) $previous->id);
-        } catch (NotFoundHttpException|ModelNotFoundException) {
-            return [];
-        }
+            ->where('id', '<', $run->id)->latest('id')->get();
         $candidates = [];
-        foreach ($previous->units()->where('unit_key', 'like', 'employee:%')->where('status', 'completed')->get() as $unit) {
-            $input = $unit->input;
-            unset($input['_reused_from_unit_id']);
-            // Feedback belongs to the frozen input and must also match; never silently reuse a different review.
-            try {
-                WorkReportAnalysisOutput::validate($unit->result, $input['reports'], true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($previous->analysis_config, (int) $previous->days));
-                WorkReportGroupedWork::validate($unit->result['work_groups'] ?? null, $input['reports']);
-                $candidates[WorkReportSnapshot::hash($input)] = $unit;
-            } catch (\RuntimeException) {
+        $wanted = array_fill_keys(array_map(fn ($input) => WorkReportSnapshot::hash($input), $inputs), true);
+        foreach ($previousRuns as $previous) {
+            if ($this->reuseContractHash($previous->analysis_config) !== $this->reuseContractHash($run->analysis_config)) {
                 continue;
+            }
+            try {
+                $previous = $this->show($viewer, (int) $previous->id);
+            } catch (NotFoundHttpException|ModelNotFoundException) {
+                continue;
+            }
+            foreach ($previous->units()->where('unit_key', 'like', 'employee:%')->where('status', 'completed')->get() as $unit) {
+                $input = $unit->input;
+                $input = WorkReportAnalysisIdentity::input($input);
+                $hash = WorkReportSnapshot::hash($input);
+                if (! isset($wanted[$hash]) || isset($candidates[$hash])) {
+                    continue;
+                }
+                try {
+                    WorkReportAnalysisOutput::validate($unit->result, $input['reports'], true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($previous->analysis_config, (int) $previous->days));
+                    WorkReportGroupedWork::validate($unit->result['work_groups'] ?? null, $input['reports']);
+                    $candidates[$hash] = $unit;
+                } catch (\RuntimeException) {
+                    continue;
+                }
+            }
+            if (count($candidates) === count($wanted)) {
+                break;
             }
         }
         $reused = [];
@@ -161,6 +207,39 @@ class WorkReportAnalysisService
         }
 
         return $reused;
+    }
+
+    /** Carry paid/ambiguous legacy attempts across new runs, without counting copied history twice. */
+    private function inputHistory(WorkReportAnalysis $run, array $inputs): array
+    {
+        $previousRuns = WorkReportAnalysis::query()->where('organization_id', $run->organization_id)
+            ->where('scope_hash', $run->scope_hash)->where('end_date', $run->end_date->toDateString())
+            ->where('days', $run->days)->where('department_id', $run->department_id)
+            ->where('id', '<', $run->id)->latest('id')->get();
+        $history = [];
+        foreach ($previousRuns as $previous) {
+            if ($this->reuseContractHash($previous->analysis_config) !== $this->reuseContractHash($run->analysis_config)) {
+                continue;
+            }
+            foreach ($previous->units()->where('unit_key', 'like', 'employee:%')->where('status', '!=', 'completed')->get() as $unit) {
+                $original = $unit->input;
+                $hash = WorkReportSnapshot::hash(WorkReportAnalysisIdentity::input($original));
+                $record = $history[$hash] ?? ['attempts' => 0, 'unit_id' => $unit->id, 'uncertain' => false];
+                $record['attempts'] += max(0, (int) $unit->attempts - (int) ($original['_previous_attempts'] ?? 0));
+                $record['uncertain'] = $record['uncertain'] || WorkReportBudgetPolicy::uncertain($unit->error_code);
+                // Keep the nearest ancestor so pending/running work is followed, never duplicated.
+                $history[$hash] = $record;
+            }
+        }
+        $result = [];
+        foreach ($inputs as $index => $input) {
+            $prior = $history[WorkReportSnapshot::hash(WorkReportAnalysisIdentity::input($input))] ?? null;
+            if ($prior !== null) {
+                $result[$index] = $prior;
+            }
+        }
+
+        return $result;
     }
 
     private function reuseContractHash(array $settings): string
@@ -176,6 +255,7 @@ class WorkReportAnalysisService
     private function retryableUnit(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit): bool
     {
         if ($unit->status !== 'failed' || $unit->attempts >= $run->analysis_config['unit_attempts']
+            || WorkReportBudgetPolicy::blocksRetry($unit->error_code)
             || in_array($unit->error_code, ['AI_OUTPUT_TRUNCATED', 'AI_NO_VALID_PARTS'], true)
             || ($unit->unit_key === 'summary' && isset($unit->input['_batch_ids']) && ! ($unit->input['_consolidate'] ?? false))) {
             return false;
@@ -393,7 +473,8 @@ class WorkReportAnalysisService
             'can_regenerate' => (bool) config('work_report_ai.enabled') && in_array($run->status, ['completed', 'partial'], true),
             'can_regenerate_summary' => (bool) config('work_report_ai.enabled') && $this->canReuseEmployees($run),
             'summary_parts' => count($units->firstWhere('unit_key', 'summary')?->input['_batch_ids'] ?? []),
-            'reused_employee_units' => $units->filter(fn ($u) => isset($u->input['_reused_from_unit_id']))->count(),
+            'reused_employee_units' => $units->filter(fn ($u) => str_starts_with($u->unit_key, 'employee:')
+                && (isset($u->input['_reused_from_unit_id']) || isset($u->input['_reused_from_usage_record_id'])))->count(),
             'provider' => $run->analysis_config['driver'], 'is_mock' => $run->analysis_config['driver'] === 'fake',
             'model' => $run->analysis_config['driver'] === 'fake' ? 'deterministic-v2' : $run->analysis_config['gateway']['model'],
             'prompt_version' => $run->analysis_config['prompt_version'], 'schema_version' => $run->analysis_config['schema_version'],
@@ -473,10 +554,26 @@ class WorkReportAnalysisService
     public function dispatchPending(WorkReportAnalysis $run): void
     {
         foreach ($this->activeUnits($run, $run->units()->get())->where('status', 'pending') as $unit) {
-            GenerateWorkReportAnalysis::dispatch((int) $unit->id)
-                ->onConnection(config('work_report_ai.queue_connection') ?? (config('queue.default') === 'sync' ? 'sync' : 'work_report_ai'))
-                ->onQueue('ai-work-reports');
+            $this->dispatchUnit((int) $unit->id);
         }
+    }
+
+    public function synchronousQueue(): bool
+    {
+        return config('queue.connections.'.$this->queueConnection().'.driver') === 'sync';
+    }
+
+    public function dispatchUnit(int $unitId, int $delay = 0): void
+    {
+        $job = GenerateWorkReportAnalysis::dispatch($unitId)->onConnection($this->queueConnection())->onQueue('ai-work-reports');
+        if ($delay > 0) {
+            $job->delay(now()->addSeconds($delay));
+        }
+    }
+
+    private function queueConnection(): string
+    {
+        return config('work_report_ai.queue_connection') ?? (config('queue.default') === 'sync' ? 'sync' : 'work_report_ai');
     }
 
     private function ensureEnabled(): void

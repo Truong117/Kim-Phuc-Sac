@@ -101,6 +101,8 @@ function sampleRun(
     figures?: boolean;
     days?: 1 | 7 | 30;
     quantityReview?: boolean;
+    unknown?: boolean;
+    regeneration?: boolean;
   } = {},
 ): WorkReportAnalysis {
   const employees = [employee(7, "Nhân viên A"), employee(8, "Nhân viên B")];
@@ -220,19 +222,22 @@ function sampleRun(
         item_ids: [711, 712],
       },
     ],
-    errors: options.truncated
-      ? [
-          {
-            unit_key: "employee:8:1",
-            code: "AI_OUTPUT_TRUNCATED",
-            max_output_tokens: 6000,
-          },
-        ]
-      : options.partial
-        ? [{ unit_key: "employee:8:1", code: "AI_INVALID_EVIDENCE" }]
-        : [],
-    can_retry: Boolean(options.partial) && !options.truncated,
-    can_regenerate: false,
+    errors: options.unknown
+      ? [{ unit_key: "employee:8:1", code: "AI_OUTCOME_REVIEW_REQUIRED" }]
+      : options.truncated
+        ? [
+            {
+              unit_key: "employee:8:1",
+              code: "AI_OUTPUT_TRUNCATED",
+              max_output_tokens: 6000,
+            },
+          ]
+        : options.partial
+          ? [{ unit_key: "employee:8:1", code: "AI_INVALID_EVIDENCE" }]
+          : [],
+    can_retry:
+      Boolean(options.partial) && !options.truncated && !options.unknown,
+    can_regenerate: Boolean(options.regeneration),
     created_at: "2026-11-02T00:00:00Z",
     requested_by_name: "Người kiểm tra",
     revision: { number: 1, root_id: 41, parent_id: null },
@@ -250,6 +255,8 @@ async function setup(
     figures?: boolean;
     days?: 1 | 7 | 30;
     quantityReview?: boolean;
+    unknown?: boolean;
+    regeneration?: boolean;
   } = {},
 ) {
   let run = sampleRun(options);
@@ -277,7 +284,21 @@ async function setup(
         id: options.changed ? 42 : 41,
         reused_employee_units: options.changed ? 1 : 0,
       };
-      return route.fulfill({ status: 202, json: { data: run } });
+      return route.fulfill({
+        status: 202,
+        json: {
+          data: run,
+          ...(path.endsWith("/regenerate")
+            ? {
+                operation: {
+                  key: request.postDataJSON().idempotency_key,
+                  source_analysis_id: 41,
+                  reused_existing: true,
+                },
+              }
+            : {}),
+        },
+      });
     }
     if (path === root + "/preview") {
       const days = Number(url.searchParams.get("days")) as 1 | 7 | 30;
@@ -805,3 +826,55 @@ test("manager sees the reason and source of an unconfirmed work quantity", async
   ).toBeVisible();
   expect(posts).toHaveLength(0);
 });
+
+test("regenerating identical content reopens the completed result with a clear free-reuse notice", async ({
+  page,
+}) => {
+  const posts = await setup(page, { regeneration: true });
+  await page
+    .getByRole("button", { name: "Tạo bản phân tích mới", exact: true })
+    .click();
+  const modal = page.getByRole("dialog");
+  await expect(
+    modal.getByText(/Cùng dữ liệu, cấu hình và góp ý/),
+  ).toBeVisible();
+  await modal
+    .getByRole("button", { name: "Xác nhận tạo bản mới", exact: true })
+    .click();
+  await expect(modal).toBeHidden();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({
+        hasText:
+          "Đã mở bản phân tích cùng nội dung; không tạo thêm lượt gọi AI.",
+      }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/analysis=41/);
+  expect(posts.map((post) => post.path)).toEqual([root + "/41/regenerate"]);
+  await expect(
+    page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
+  ).toBeVisible();
+});
+
+for (const days of [1, 7, 30] as const) {
+  test(`${days}-day ambiguous outcome explains the cost guard without offering a paid retry`, async ({
+    page,
+  }) => {
+    const posts = await setup(page, { days, partial: true, unknown: true });
+    await expect(
+      page.getByText(
+        "Kết quả lượt gọi trước chưa xác định. Hệ thống đã chặn gọi lại để tránh phí lặp; cần đối chiếu nhật ký trước khi xử lý tiếp.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: "Thử lại phần lỗi (có thể phát sinh phí)",
+        exact: true,
+      }),
+    ).toBeHidden();
+    await page.getByRole("button", { name: "Tải lại", exact: true }).click();
+    expect(posts).toHaveLength(0);
+  });
+}

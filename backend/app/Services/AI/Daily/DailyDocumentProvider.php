@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\AI\AiGatewayException;
 use App\Services\AI\AiGatewayRequest;
 use App\Services\AI\OpenAiGateway;
+use App\Services\AI\WorkReportEvidenceException;
 use App\Services\AI\WorkReportGroupedWork;
 use App\Services\AI\WorkReportSnapshot;
 use Illuminate\Support\Facades\Log;
@@ -64,6 +65,7 @@ class DailyDocumentProvider
                 'reason' => in_array($e->getMessage(), ['AI_INVALID_EVIDENCE', 'AI_INVALID_SCHEMA', 'AI_INCOMPLETE_INVENTORY', 'AI_QUANTITY_PRECISION'], true)
                     ? $e->getMessage() : 'AI_DAILY_PROCESSING_FAILED',
                 'source_item_count' => count($source['items']),
+                ...($e instanceof WorkReportEvidenceException ? ['evidence_reason' => $e->reason, 'evidence_location' => $e->location] : []),
             ]);
             $gateway->rejectCompletedResult($response->usageRecordId, 'AI_INVALID_EVIDENCE');
             throw $e;

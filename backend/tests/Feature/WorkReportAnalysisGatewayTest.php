@@ -82,7 +82,7 @@ class WorkReportAnalysisGatewayTest extends TestCase
         $this->getJson('/api/ai/work-report-analyses/regenerations/'.$key)->assertOk();
         Http::assertSentCount(4);
         $summaryOnly = $this->postJson('/api/ai/work-report-analyses/'.$id.'/regenerate', [
-            'idempotency_key' => (string) Str::uuid(), 'summary_only' => true,
+            'idempotency_key' => (string) Str::uuid(), 'summary_only' => true, 'review_feedback' => 'Làm rõ phần tổng kết',
         ])->assertAccepted()->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.reused_employee_units', 1)->assertJsonPath('data.usage.input_tokens', 100)->json('data.id');
         Http::assertSentCount(5); // One new summary; the successful employee result is reused without another paid call.
@@ -91,7 +91,7 @@ class WorkReportAnalysisGatewayTest extends TestCase
         $this->travel(61)->seconds();
         // The monthly ledger is shared across versions. A fourth run cannot reset or bypass it.
         config(['work_report_ai.gateway.monthly_budget_usd' => 0.000001]);
-        $blocked = $this->postJson('/api/ai/work-report-analyses/'.$id.'/regenerate', ['idempotency_key' => (string) Str::uuid()])
+        $blocked = $this->postJson('/api/ai/work-report-analyses/'.$id.'/regenerate', ['idempotency_key' => (string) Str::uuid(), 'review_feedback' => 'Yêu cầu chỉnh sửa khác sau khi đã chạm hạn mức'])
             ->assertAccepted()->assertJsonPath('data.status', 'failed')->json('data.id');
         Http::assertSentCount(5);
         $this->assertSame('completed', WorkReportAnalysis::findOrFail($id)->status);

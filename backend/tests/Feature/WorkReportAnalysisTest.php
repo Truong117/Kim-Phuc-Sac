@@ -333,7 +333,7 @@ class WorkReportAnalysisTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_timeout_is_not_automatically_retried_and_explicit_retry_skips_completed_parts(): void
+    public function test_timeout_blocks_both_automatic_and_explicit_reexecution_until_reconciled(): void
     {
         $owner = $this->member('OWNER');
         $this->report($this->member('OFFICE_STAFF'));
@@ -350,11 +350,11 @@ class WorkReportAnalysisTest extends TestCase
         });
         $id = $this->createRun($owner);
         $this->getJson('/api/ai/work-report-analyses/'.$id)->assertOk()->assertJsonPath('data.status', 'failed')->assertJsonPath('data.errors.0.code', 'AI_TIMEOUT');
-        $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertAccepted()->assertJsonPath('data.status', 'completed');
+        $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertAccepted()->assertJsonPath('data.status', 'failed')->assertJsonPath('data.can_retry', false);
         $leaf = WorkReportAnalysisUnit::query()->where('unit_key', 'like', 'employee:%')->firstOrFail();
-        $this->assertSame(2, $leaf->attempts);
+        $this->assertSame(1, $leaf->attempts);
         app(WorkReportAnalysisWorker::class)->process($leaf->id);
-        $this->assertSame(2, $leaf->refresh()->attempts);
+        $this->assertSame(1, $leaf->refresh()->attempts);
     }
 
     public function test_interrupted_worker_is_fenced_and_recovery_does_not_repeat_unknown_request(): void
@@ -521,12 +521,11 @@ class WorkReportAnalysisTest extends TestCase
         $batches = $run->units()->where('unit_key', 'like', 'summary:batch:%')->get();
         $this->assertCount(2, $batches);
         $worker->process($batches[0]->id);
-        $batches[1]->update(['status' => 'running', 'attempts' => 1,
-            'lease_token' => 'interrupted', 'leased_until' => now()->subSecond()]);
-        $worker->recover();
+        $batches[1]->update(['status' => 'failed', 'attempts' => 1, 'error_code' => 'AI_INVALID_SCHEMA']);
+        $worker->settle($id);
         $this->getJson('/api/ai/work-report-analyses/'.$id)->assertOk()
             ->assertJsonPath('data.status', 'partial')->assertJsonPath('data.summary_parts', 2)
-            ->assertJsonPath('data.errors.0.code', 'AI_OUTCOME_UNKNOWN')->assertJsonPath('data.can_retry', true);
+            ->assertJsonPath('data.errors.0.code', 'AI_INVALID_SCHEMA')->assertJsonPath('data.can_retry', true);
         $before = $run->units()->where('unit_key', 'like', 'employee:%')->get()->toJson();
         $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertAccepted();
         $worker->process($batches[1]->id);
@@ -561,7 +560,7 @@ class WorkReportAnalysisTest extends TestCase
         $before = $run->units()->where('unit_key', '!=', 'summary')->get()->toJson();
         $final = $run->units()->where('unit_key', 'summary')->firstOrFail();
         $provider = \Mockery::mock(WorkReportAnalysisProvider::class);
-        $provider->shouldReceive('analyze')->once()->andThrow(new AiGatewayException('AI_TIMEOUT', 'test'));
+        $provider->shouldReceive('analyze')->once()->andThrow(new AiGatewayException('AI_INVALID_SCHEMA', 'test'));
         $this->app->instance(WorkReportAnalysisProvider::class, $provider);
         app(WorkReportAnalysisWorker::class)->process($final->id);
         $this->assertSame('partial', $run->refresh()->status);
@@ -585,7 +584,7 @@ class WorkReportAnalysisTest extends TestCase
         $id = $this->createRun($owner);
         $run = WorkReportAnalysis::findOrFail($id);
         $leaves = $run->units()->where('unit_key', 'like', 'employee:%')->get();
-        $leaves[3]->update(['status' => 'failed', 'error_code' => 'AI_OUTCOME_UNKNOWN', 'attempts' => 1]);
+        $leaves[3]->update(['status' => 'failed', 'error_code' => 'AI_INVALID_SCHEMA', 'attempts' => 1]);
         $worker = app(WorkReportAnalysisWorker::class);
         foreach ($leaves->take(3) as $leaf) {
             $worker->process($leaf->id);
