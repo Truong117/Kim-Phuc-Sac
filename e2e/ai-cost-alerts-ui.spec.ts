@@ -422,3 +422,54 @@ test("wallet reads older history without invoking a model or writing data", asyn
   ).toBeHidden();
   expect(writes).toHaveLength(0);
 });
+
+for (const width of [1280, 390]) {
+  test(`history stays bounded when loading and expanding entries at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    if (width === 390)
+      await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    const { panel, writes } = await setup(page, (data) => {
+      const entry = data.wallet_history.entries[0];
+      data.wallet_history.entries = Array.from({ length: 20 }, (_, index) => ({
+        ...entry,
+        id: `charge:${20 - index}`,
+      }));
+      data.wallet_history.next_cursor = "older-page";
+    });
+    const list = panel.getByRole("list", {
+      name: "Lịch sử biến động",
+      exact: true,
+    });
+    await expect(list.locator(":scope > li")).toHaveCount(20);
+    const initial = await list.evaluate((el) => ({
+      height: el.clientHeight,
+      content: el.scrollHeight,
+      pageHeight: document.documentElement.scrollHeight,
+    }));
+    expect(initial.height).toBeLessThanOrEqual(width >= 640 ? 480 : 384);
+    expect(initial.content).toBeGreaterThan(initial.height);
+    await list.locator("li summary").first().click();
+    expect(await list.evaluate((el) => el.clientHeight)).toBe(initial.height);
+    await list.focus();
+    await page.keyboard.press("PageDown");
+    await expect
+      .poll(() => list.evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+    await panel
+      .getByRole("button", { name: "Xem biến động cũ hơn", exact: true })
+      .click();
+    await expect(list.locator(":scope > li")).toHaveCount(21);
+    expect(await list.evaluate((el) => el.clientHeight)).toBe(initial.height);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+    ).toBeLessThanOrEqual(initial.pageHeight + 2);
+    await list.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: testInfo.outputPath(`wallet-history-scroll-${width}.png`),
+      fullPage: false,
+    });
+    expect(writes).toHaveLength(0);
+  });
+}
