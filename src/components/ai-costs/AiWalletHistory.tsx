@@ -62,7 +62,11 @@ export default function AiWalletHistory({
         {t("historyHelp")}
       </p>
       {history.entries.length ? (
-        <ul className="mt-3 divide-y divide-gray-200 dark:divide-gray-800">
+        <ul
+          aria-label={t("historyTitle")}
+          tabIndex={0}
+          className="mt-3 custom-scrollbar max-h-96 divide-y divide-gray-200 overflow-y-auto overscroll-y-contain pe-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kps-primary sm:max-h-120 dark:divide-gray-800"
+        >
           {history.entries.map((entry) => (
             <li
               key={entry.id}
