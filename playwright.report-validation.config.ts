@@ -20,6 +20,7 @@ export default defineConfig({
     "report-period-tabs-ui.spec.ts",
     "reported-sales-totals-ui.spec.ts",
     "ai-costs-ui.spec.ts",
+    "ai-cost-alerts-ui.spec.ts",
     "personal-report-mail-ui.spec.ts",
     "integrations-persistence-ui.spec.ts",
     "social-metrics-ui.spec.ts",

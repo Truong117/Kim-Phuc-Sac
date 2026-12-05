@@ -118,6 +118,15 @@ async function setup(page: Page, allowed = true) {
         status === 200
           ? { data: response(url, state.empty) }
           : { message: "Failed" };
+    } else if (url.pathname === "/api/ai/cost-alerts") {
+      // The wallet reads metadata immediately; this suite exercises costs before its optional migration.
+      expect(route.request().method()).toBe("GET");
+      json = {
+        data: {
+          schema_ready: false,
+          wallet_history: { entries: [], next_cursor: null },
+        },
+      };
     } else if (url.pathname.includes("notifications"))
       json = { data: [], unread_count: 0, meta: { unread_count: 0 } };
     else if (url.pathname.includes("periods")) json = { data: [] };

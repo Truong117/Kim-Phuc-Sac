@@ -20,7 +20,9 @@ if pathlib.Path(sys.argv[0]).name == 'frankenphp':
     while True: time.sleep(.02)
 elif '-r' in sys.argv:
     code = sys.argv[sys.argv.index('-r') + 1]
-    if 'report_automation.scheduler_mode' in code:
+    if 'ai_cost_alerts.scheduler_mode' in code:
+        print(os.environ.get('TEST_COST_MODE', 'off'))
+    elif 'report_automation.scheduler_mode' in code:
         print(os.environ.get('TEST_REPORT_MODE', 'off'))
     elif 'facebook_analytics.scheduler_mode' in code:
         print(os.environ.get('TEST_FB_MODE', 'off'))
@@ -42,6 +44,8 @@ elif 'daily-report-ai:recover' in sys.argv:
     event('daily-recovery')
 elif 'daily-report-ai:dispatch' in sys.argv:
     event('daily-dispatch')
+elif 'ai-cost-alerts:tick' in sys.argv:
+    event('cost-alert-tick')
 elif 'report-automation:tick' in sys.argv:
     event('report-tick')
     signal.signal(signal.SIGTERM, lambda *_: (event('report-tick-stop'), sys.exit(0)))
@@ -76,7 +80,7 @@ else:
 
 
 class SupervisorTest(unittest.TestCase):
-    def run_service(self, mode='embedded', enabled='yes', daily_mode='off', daily_enabled='no', daily_auto='no', social_mode='off', social_enabled='no', social_delay='0', facebook_mode='off', facebook_enabled='no', report_mode='off'):
+    def run_service(self, mode='embedded', enabled='yes', daily_mode='off', daily_enabled='no', daily_auto='no', social_mode='off', social_enabled='no', social_delay='0', facebook_mode='off', facebook_enabled='no', report_mode='off', cost_mode='off'):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -91,7 +95,7 @@ class SupervisorTest(unittest.TestCase):
             'TEST_QUEUE_ENABLED': enabled, 'DAILY_REPORT_AI_WORKER_MODE': daily_mode,
             'DAILY_REPORT_AI_BOOT_DELAY_SECONDS': '0', 'TEST_DAILY_ENABLED': daily_enabled,
             'TEST_DAILY_AUTO': daily_auto, 'SOCIAL_METRICS_BOOT_DELAY_SECONDS': social_delay,
-            'TEST_REPORT_MODE': report_mode, 'REPORT_AUTOMATION_BOOT_DELAY_SECONDS': '0',
+            'TEST_REPORT_MODE': report_mode, 'TEST_COST_MODE': cost_mode, 'REPORT_AUTOMATION_BOOT_DELAY_SECONDS': '0',
             'TEST_SOCIAL_ENABLED': social_enabled, 'TEST_FB_MODE': facebook_mode, 'TEST_FB_ENABLED': facebook_enabled}
         environment.pop('SOCIAL_METRICS_WORKER_MODE', None)
         if social_mode is not None:
@@ -128,6 +132,15 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(1, events.count('worker-start'))
         self.assertLess(events.index('worker-term'), events.index('worker-completed'))
         self.assertLess(events.index('worker-completed'), events.index('web-stop'))
+
+    def test_cost_alert_checker_runs_without_ai_workers_and_stops_cleanly(self):
+        process, root = self.run_service(enabled='no', cost_mode='embedded')
+        self.await_event(root, 'cost-alert-tick')
+        self.assertNotIn('worker-start', self.events(root))
+        self.assertNotIn('daily-worker-start', self.events(root))
+        process.terminate()
+        self.assertEqual(0, process.wait(timeout=5))
+        self.assertIn('web-stop', self.events(root))
 
     def test_external_or_disabled_queue_does_not_launch_an_embedded_worker(self):
         for mode, enabled in [('external', 'yes'), ('embedded', 'no')]:

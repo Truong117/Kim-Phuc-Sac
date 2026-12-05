@@ -568,6 +568,7 @@ class OpenAiGateway
                 'response_payload' => $result,
                 'completed_at' => now('UTC'),
             ])->save();
+            AiCostLedger::record($locked, $period, $providerAttempts);
             $this->logOutcome($locked);
 
             return $cost;
@@ -634,6 +635,7 @@ class OpenAiGateway
                 'response_payload' => null,
                 'completed_at' => now('UTC'),
             ])->save();
+            AiCostLedger::record($locked, $period, $providerAttempts);
             $this->logOutcome($locked);
         });
     }
@@ -703,6 +705,7 @@ class OpenAiGateway
                 'error_code' => 'AI_STALE_REQUEST',
                 'completed_at' => now('UTC'),
             ])->save();
+            AiCostLedger::record($record, $period, 0);
         }
     }
 

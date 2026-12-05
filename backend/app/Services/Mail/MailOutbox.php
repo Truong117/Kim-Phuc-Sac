@@ -7,6 +7,7 @@ use App\Models\MailMessage;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\User;
+use App\Services\AI\AiCostAlertMailGuard;
 use App\Services\AI\ReportAutomationMailGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,13 +39,18 @@ class MailOutbox
         return $this->queueMessage($actor, $recipientId, $requestKey, 'internal', $subject, $body, $context);
     }
 
-    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null): MailMessage
+    public function queueAiCostAlert(User $actor, int $recipientId, string $requestKey, string $subject, string $body, int $deliveryId): MailMessage
+    {
+        return $this->queueMessage($actor, $recipientId, $requestKey, 'internal', $subject, $body, null, ['delivery_id' => $deliveryId]);
+    }
+
+    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null): MailMessage
     {
         $membership = $this->access->require($actor);
         $this->configuration->requireReady();
         abort_unless(config('kps_mail.send_enabled'), 503, 'KPS_MAIL_SEND_DISABLED');
 
-        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context): MailMessage {
+        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context, $alertContext): MailMessage {
             Organization::query()->whereKey($membership->organization_id)->lockForUpdate()->firstOrFail();
             $existing = MailMessage::query()->where('organization_id', $membership->organization_id)->where('request_key', $requestKey)->first();
             if ($existing !== null) {
@@ -52,6 +58,7 @@ class MailOutbox
                 if ($kind === 'internal') {
                     abort_unless($existing->payload['subject'] === $subject && $existing->payload['text'] === $body, 409, 'MAIL_REQUEST_CONTENT_CHANGED');
                     abort_unless(($existing->payload['report_context'] ?? null) === $context, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
+                    abort_unless(($existing->payload['ai_cost_alert_context'] ?? null) === $alertContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                 }
 
                 return $existing;
@@ -68,7 +75,7 @@ class MailOutbox
                 'organization_id' => $membership->organization_id, 'connection_id' => $connection->id, 'created_by' => $actor->id,
                 'recipient_user_id' => $recipientId, 'request_key' => $requestKey, 'kind' => $kind, 'provider' => $connection->provider,
                 'connection_revision' => $connection->revision, 'status' => 'queued', 'available_at' => now(),
-                'payload' => [...($kind === 'internal' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
+                'payload' => [...($alertContext === null ? [] : ['ai_cost_alert_context' => $alertContext]), ...($kind === 'internal' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
                     'subject' => $kind === 'test' ? '[KPS] Kiểm tra kết nối gửi mail' : $subject,
                     'text' => $kind === 'test' ? 'Chào '.$recipient->name.",\n\nĐây là thư kiểm tra kết nối gửi mail từ hệ thống KPS.\n\n".$this->configuration->fromName() : $body],
             ]);
@@ -117,6 +124,11 @@ class MailOutbox
                 return;
             }
             if (! app(ReportAutomationMailGuard::class)->canProcess($message)) {
+                $message->fill(['status' => 'queued', 'started_at' => null, 'attempts' => $message->attempts - 1])->save();
+
+                return;
+            }
+            if (! app(AiCostAlertMailGuard::class)->canProcess($message)) {
                 $message->fill(['status' => 'queued', 'started_at' => null, 'attempts' => $message->attempts - 1])->save();
 
                 return;

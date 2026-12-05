@@ -24,7 +24,7 @@ pause() {
 }
 
 case "${1:-service}" in
-    worker|recovery|daily-worker|daily-recovery|daily-scheduler|social-worker|facebook-scheduler|report-scheduler)
+    worker|recovery|daily-worker|daily-recovery|daily-scheduler|social-worker|facebook-scheduler|report-scheduler|cost-alerts)
         mode=$1
         trap stop_child TERM INT
         # On the first rollout, let the old unsupervised container leave the queue.
@@ -50,6 +50,7 @@ case "${1:-service}" in
                     ;;
                 facebook-scheduler) php -d max_execution_time=0 artisan facebook-analytics:dispatch & ;;
                 report-scheduler) php -d max_execution_time=0 artisan report-automation:tick & ;;
+                cost-alerts) php -d max_execution_time=0 artisan ai-cost-alerts:tick & ;;
                 daily-recovery) php -d max_execution_time=0 artisan daily-report-ai:recover & ;;
                 daily-scheduler) php -d max_execution_time=0 artisan daily-report-ai:dispatch & ;;
                 recovery) php -d max_execution_time=0 artisan work-report-ai:recover & ;;
@@ -67,7 +68,7 @@ case "${1:-service}" in
                     echo "Queue $mode exited; restarting." >&2
                     pause 2
                     ;;
-                daily-scheduler|facebook-scheduler) pause 300 ;;
+                daily-scheduler|facebook-scheduler|cost-alerts) pause 300 ;;
                 report-scheduler) pause 60 ;;
                 *) pause 60 ;;
             esac
@@ -87,11 +88,13 @@ daily_scheduler=
 social_worker=
 facebook_scheduler=
 report_scheduler=
+cost_alerts=
 web=
 monitor=
 shutdown() {
     trap '' TERM INT
     [ -z "$monitor" ] || kill -TERM "$monitor" 2>/dev/null || :
+    [ -z "$cost_alerts" ] || kill -TERM "$cost_alerts" 2>/dev/null || :
     # Stop producers first, then let queue consumers finish their in-flight jobs.
     [ -z "$report_scheduler" ] || kill -TERM "$report_scheduler" 2>/dev/null || :
     [ -z "$facebook_scheduler" ] || kill -TERM "$facebook_scheduler" 2>/dev/null || :
@@ -101,6 +104,7 @@ shutdown() {
     [ -z "$daily_worker" ] || kill -TERM "$daily_worker" 2>/dev/null || :
     [ -z "$worker" ] || kill -TERM "$worker" 2>/dev/null || :
     [ -z "$recovery" ] || kill -TERM "$recovery" 2>/dev/null || :
+    [ -z "$cost_alerts" ] || wait "$cost_alerts" 2>/dev/null || :
     [ -z "$report_scheduler" ] || wait "$report_scheduler" 2>/dev/null || :
     [ -z "$facebook_scheduler" ] || wait "$facebook_scheduler" 2>/dev/null || :
     [ -z "$daily_scheduler" ] || wait "$daily_scheduler" 2>/dev/null || :
@@ -195,9 +199,22 @@ case "$report_scheduler_mode" in
     *) echo 'Invalid REPORT_AUTOMATION_SCHEDULER_MODE.' >&2; shutdown 1 ;;
 esac
 
+# Independent metadata-only cost monitor. Disabled settings/missing schema are safe no-ops.
+cost_alert_mode=$(php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo config("ai_cost_alerts.scheduler_mode", "off");') || shutdown 1
+case "$cost_alert_mode" in
+    embedded)
+        sh "$script" cost-alerts &
+        cost_alerts=$!
+        echo 'AI cost alert checker started (300-second interval).'
+        ;;
+    external|off) ;;
+    *) echo 'Invalid AI_COST_ALERTS_SCHEDULER_MODE.' >&2; shutdown 1 ;;
+esac
+
 while kill -0 "$web" 2>/dev/null; do
     # A failed supervisor loop must fail the container, allowing Render to restart it.
-    if { [ -n "$report_scheduler" ] && ! kill -0 "$report_scheduler" 2>/dev/null; } || \
+    if { [ -n "$cost_alerts" ] && ! kill -0 "$cost_alerts" 2>/dev/null; } || \
+        { [ -n "$report_scheduler" ] && ! kill -0 "$report_scheduler" 2>/dev/null; } || \
         { [ -n "$facebook_scheduler" ] && ! kill -0 "$facebook_scheduler" 2>/dev/null; } || \
         { [ -n "$worker" ] && ! kill -0 "$worker" 2>/dev/null; } || \
         { [ -n "$recovery" ] && ! kill -0 "$recovery" 2>/dev/null; } || \
