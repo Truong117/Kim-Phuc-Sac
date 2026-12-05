@@ -20,7 +20,9 @@ if pathlib.Path(sys.argv[0]).name == 'frankenphp':
     while True: time.sleep(.02)
 elif '-r' in sys.argv:
     code = sys.argv[sys.argv.index('-r') + 1]
-    if 'ai_cost_alerts.scheduler_mode' in code:
+    if 'report_reminders.scheduler_mode' in code:
+        print(os.environ.get('TEST_REMINDER_MODE', 'off') if os.environ.get('TEST_REMINDER_ENABLED', 'yes') == 'yes' else 'off')
+    elif 'ai_cost_alerts.scheduler_mode' in code:
         print(os.environ.get('TEST_COST_MODE', 'off'))
     elif 'report_automation.scheduler_mode' in code:
         print(os.environ.get('TEST_REPORT_MODE', 'off'))
@@ -44,6 +46,10 @@ elif 'daily-report-ai:recover' in sys.argv:
     event('daily-recovery')
 elif 'daily-report-ai:dispatch' in sys.argv:
     event('daily-dispatch')
+elif 'report-reminders:tick' in sys.argv:
+    event('reminder-tick')
+    signal.signal(signal.SIGTERM, lambda *_: (event('reminder-tick-stop'), sys.exit(0)))
+    while True: time.sleep(.02)
 elif 'ai-cost-alerts:tick' in sys.argv:
     event('cost-alert-tick')
 elif 'report-automation:tick' in sys.argv:
@@ -80,7 +86,7 @@ else:
 
 
 class SupervisorTest(unittest.TestCase):
-    def run_service(self, mode='embedded', enabled='yes', daily_mode='off', daily_enabled='no', daily_auto='no', social_mode='off', social_enabled='no', social_delay='0', facebook_mode='off', facebook_enabled='no', report_mode='off', cost_mode='off'):
+    def run_service(self, mode='embedded', enabled='yes', daily_mode='off', daily_enabled='no', daily_auto='no', social_mode='off', social_enabled='no', social_delay='0', facebook_mode='off', facebook_enabled='no', report_mode='off', cost_mode='off', reminder_mode='off', reminder_enabled='yes'):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -95,6 +101,7 @@ class SupervisorTest(unittest.TestCase):
             'TEST_QUEUE_ENABLED': enabled, 'DAILY_REPORT_AI_WORKER_MODE': daily_mode,
             'DAILY_REPORT_AI_BOOT_DELAY_SECONDS': '0', 'TEST_DAILY_ENABLED': daily_enabled,
             'TEST_DAILY_AUTO': daily_auto, 'SOCIAL_METRICS_BOOT_DELAY_SECONDS': social_delay,
+            'TEST_REMINDER_MODE': reminder_mode, 'TEST_REMINDER_ENABLED': reminder_enabled, 'REPORT_REMINDERS_BOOT_DELAY_SECONDS': '0',
             'TEST_REPORT_MODE': report_mode, 'TEST_COST_MODE': cost_mode, 'REPORT_AUTOMATION_BOOT_DELAY_SECONDS': '0',
             'TEST_SOCIAL_ENABLED': social_enabled, 'TEST_FB_MODE': facebook_mode, 'TEST_FB_ENABLED': facebook_enabled}
         environment.pop('SOCIAL_METRICS_WORKER_MODE', None)
@@ -132,6 +139,29 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(1, events.count('worker-start'))
         self.assertLess(events.index('worker-term'), events.index('worker-completed'))
         self.assertLess(events.index('worker-completed'), events.index('web-stop'))
+
+    def test_reminders_run_independently_of_ai_and_drain_before_web_shutdown(self):
+        process, root = self.run_service(enabled='no', reminder_mode='embedded')
+        self.await_event(root, 'reminder-tick')
+        self.assertNotIn('worker-start', self.events(root))
+        self.assertNotIn('report-tick', self.events(root))
+        process.terminate()
+        self.assertEqual(0, process.wait(timeout=5))
+        self.assertLess(self.events(root).index('reminder-tick-stop'), self.events(root).index('web-stop'))
+
+    def test_reminder_off_external_or_disabled_never_launches_loop(self):
+        for mode, enabled in [('off', 'yes'), ('external', 'yes'), ('embedded', 'no')]:
+            with self.subTest(mode=mode, enabled=enabled):
+                process, root = self.run_service(enabled='no', reminder_mode=mode, reminder_enabled=enabled)
+                self.await_event(root, 'web-start')
+                time.sleep(.2)
+                process.terminate()
+                self.assertEqual(0, process.wait(timeout=5))
+                self.assertNotIn('reminder-tick', self.events(root))
+
+    def test_invalid_reminder_mode_fails_startup(self):
+        process, root = self.run_service(enabled='no', reminder_mode='invalid')
+        self.assertEqual(1, process.wait(timeout=5))
 
     def test_cost_alert_checker_runs_without_ai_workers_and_stops_cleanly(self):
         process, root = self.run_service(enabled='no', cost_mode='embedded')

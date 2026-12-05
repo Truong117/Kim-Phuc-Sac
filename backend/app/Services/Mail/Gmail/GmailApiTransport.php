@@ -33,6 +33,9 @@ class GmailApiTransport implements MailTransport
             $mime->html($mail->html);
         }
         $mime->getHeaders()->addIdHeader('Message-ID', $mail->id.'@kps.internal');
+        // Token refresh and MIME construction may cross the report cutoff.
+        // Keep this outside the ambiguous-provider-result catch: no send occurred.
+        ($mail->beforeSend)?->__invoke();
         try {
             // Never attach an automatic HTTP retry to a send: Gmail has no
             // idempotency key, so timeouts/5xx can already have accepted it.
