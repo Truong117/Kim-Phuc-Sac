@@ -44,21 +44,28 @@ class MailOutbox
         return $this->queueMessage($actor, $recipientId, $requestKey, 'internal', $subject, $body, null, ['delivery_id' => $deliveryId]);
     }
 
-    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null): MailMessage
+    /** Server-owned context; manual compose cannot create or replay reminder mail. */
+    public function queueDailyReportReminder(User $actor, int $recipientId, string $requestKey, string $subject, string $body, array $context): MailMessage
+    {
+        return $this->queueMessage($actor, $recipientId, $requestKey, DailyReportReminders::KIND, $subject, $body, reminderContext: $context);
+    }
+
+    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null, ?array $reminderContext = null): MailMessage
     {
         $membership = $this->access->require($actor);
         $this->configuration->requireReady();
         abort_unless(config('kps_mail.send_enabled'), 503, 'KPS_MAIL_SEND_DISABLED');
 
-        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context, $alertContext): MailMessage {
+        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context, $alertContext, $reminderContext): MailMessage {
             Organization::query()->whereKey($membership->organization_id)->lockForUpdate()->firstOrFail();
             $existing = MailMessage::query()->where('organization_id', $membership->organization_id)->where('request_key', $requestKey)->first();
             if ($existing !== null) {
                 abort_unless((int) $existing->created_by === (int) $actor->id && (int) $existing->recipient_user_id === $recipientId && $existing->kind === $kind, 409);
-                if ($kind === 'internal') {
+                if ($kind !== 'test') {
                     abort_unless($existing->payload['subject'] === $subject && $existing->payload['text'] === $body, 409, 'MAIL_REQUEST_CONTENT_CHANGED');
                     abort_unless(($existing->payload['report_context'] ?? null) === $context, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                     abort_unless(($existing->payload['ai_cost_alert_context'] ?? null) === $alertContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
+                    abort_unless(($existing->payload['reminder_context'] ?? null) === $reminderContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                 }
 
                 return $existing;
@@ -75,7 +82,7 @@ class MailOutbox
                 'organization_id' => $membership->organization_id, 'connection_id' => $connection->id, 'created_by' => $actor->id,
                 'recipient_user_id' => $recipientId, 'request_key' => $requestKey, 'kind' => $kind, 'provider' => $connection->provider,
                 'connection_revision' => $connection->revision, 'status' => 'queued', 'available_at' => now(),
-                'payload' => [...($alertContext === null ? [] : ['ai_cost_alert_context' => $alertContext]), ...($kind === 'internal' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
+                'payload' => [...($reminderContext === null ? [] : ['reminder_context' => $reminderContext]), ...($alertContext === null ? [] : ['ai_cost_alert_context' => $alertContext]), ...($kind !== 'test' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
                     'subject' => $kind === 'test' ? '[KPS] Kiểm tra kết nối gửi mail' : $subject,
                     'text' => $kind === 'test' ? 'Chào '.$recipient->name.",\n\nĐây là thư kiểm tra kết nối gửi mail từ hệ thống KPS.\n\n".$this->configuration->fromName() : $body],
             ]);
@@ -118,6 +125,7 @@ class MailOutbox
             return;
         }
         try {
+            app(DailyReportReminderGuard::class)->authorize($message);
             if (! app(PersonalReportMailGuard::class)->canProcess($message)) {
                 $message->fill(['status' => 'queued', 'started_at' => null, 'attempts' => $message->attempts - 1])->save();
 
@@ -151,11 +159,12 @@ class MailOutbox
             }
             $transport = $this->transports->resolve($message->provider);
             $receipt = $transport->send($connection, new OutboundMail($message->id, $connection->email, $payload['from_name'] ?? $this->configuration->fromName(), $payload['to'], $payload['subject'], $payload['text'],
-                ($payload['layout'] ?? null) === MailPresentation::LAYOUT ? MailPresentation::render($payload['text']) : null));
+                ($payload['layout'] ?? null) === MailPresentation::LAYOUT ? MailPresentation::render($payload['text']) : null,
+                $message->kind === DailyReportReminders::KIND ? fn () => app(DailyReportReminderGuard::class)->authorize($message) : null));
             $message->fill(['status' => 'accepted', 'provider_message_id' => $receipt, 'accepted_at' => now(), 'error_code' => null])->save();
         } catch (MailDeliveryException $e) {
             $retry = $e->outcome === 'retry' && $message->attempts < 3;
-            $message->fill(['status' => $retry ? 'queued' : ($e->outcome === 'unknown' ? 'unknown' : 'failed'), 'error_code' => $e->errorCode, 'available_at' => now()->addMinutes($message->attempts)])->save();
+            $message->fill(['status' => $retry ? 'queued' : ($e->outcome === 'unknown' ? 'unknown' : ($e->outcome === 'cancelled' ? 'cancelled' : 'failed')), 'error_code' => $e->errorCode, 'available_at' => now()->addMinutes($message->attempts)])->save();
         } catch (ValidationException) {
             $message->fill(['status' => 'cancelled', 'error_code' => 'RECIPIENT_INACTIVE'])->save();
         } catch (Throwable) {

@@ -9,6 +9,7 @@ use App\Services\AI\Daily\DailyDocumentDispatcher;
 use App\Services\AI\Daily\DailyDocumentService;
 use App\Services\AI\ReportAutomation;
 use App\Services\AI\WorkReportAnalysisWorker;
+use App\Services\Mail\DailyReportReminders;
 use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailOutbox;
 use App\Services\Social\Analytics\FacebookAnalyticsSync;
@@ -144,3 +145,31 @@ Artisan::command('ai-cost-alerts:tick', function (AiCostAlerts $alerts): int {
 
 Schedule::command('ai-cost-alerts:tick')->everyFiveMinutes()->withoutOverlapping()
     ->when(fn () => config('ai_cost_alerts.scheduler_mode') === 'external');
+
+Artisan::command('report-reminders:tick', function (DailyReportReminders $reminders): int {
+    try {
+        $result = $reminders->tick();
+        $this->info(json_encode($result, JSON_THROW_ON_ERROR));
+
+        return $result['errors'] > 0 ? 1 : 0;
+    } catch (Throwable) {
+        $this->error('REPORT_REMINDERS_NOT_READY: inspect actor, calendar and mail configuration.');
+
+        return 1;
+    }
+})->purpose('Remind current-day missing reporters only during the hour before cutoff; never invoke AI or catch up late mail');
+
+Schedule::command('report-reminders:tick')->everyMinute()->withoutOverlapping()
+    ->when(fn () => (bool) config('report_reminders.enabled') && config('report_reminders.scheduler_mode') === 'external');
+
+Artisan::command('report-reminders:status', function (): void {
+    $this->info('Enabled: '.(config('report_reminders.enabled') ? 'yes' : 'no').'; scheduler: '.config('report_reminders.scheduler_mode'));
+    if (! Schema::hasTable('mail_messages')) {
+        $this->warn('REPORT_REMINDERS_MIGRATION_REQUIRED');
+
+        return;
+    }
+    $this->table(['Report date', 'Recipient ID', 'State', 'Attempts', 'Error'],
+        MailMessage::query()->where('kind', DailyReportReminders::KIND)->latest()->limit(30)->get()
+            ->map(fn ($m) => [$m->payload['reminder_context']['report_date'] ?? '', $m->recipient_user_id, $m->status, $m->attempts, $m->error_code])->all());
+})->purpose('Read recent daily reminder status without sending mail or invoking AI');

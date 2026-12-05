@@ -3091,6 +3091,11 @@
       "cancelled": "Đã hủy"
     },
     "errors": {
+      "REPORT_REMINDER_EXPIRED": "Đã bỏ qua nhắc nhở vì ngoài khoảng một tiếng trước giờ khóa.",
+      "REPORT_REMINDER_DISABLED": "Đã hủy nhắc nhở do chức năng gửi mail đã tắt.",
+      "REPORT_REMINDER_CONTEXT_CHANGED": "Đã hủy nhắc nhở do cấu hình hoặc kỳ báo cáo thay đổi.",
+      "REPORT_REMINDER_ACCESS_CHANGED": "Đã hủy nhắc nhở do quyền của tài khoản gửi thay đổi.",
+      "REPORT_REMINDER_NO_LONGER_NEEDED": "Đã bỏ qua: nhân viên đã báo cáo hoặc không còn đủ điều kiện nhận nhắc nhở.",
       "PROVIDER_RESULT_UNKNOWN": "Kiểm tra trực tiếp trong Gmail trước khi gửi lại.",
       "RESULT_REQUIRES_REVIEW": "Cần kiểm tra kết quả trực tiếp trong Gmail.",
       "PROCESS_INTERRUPTED": "Tác vụ bị gián đoạn; cần kiểm tra trong Gmail.",

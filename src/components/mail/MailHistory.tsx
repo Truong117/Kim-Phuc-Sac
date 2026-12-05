@@ -37,7 +37,7 @@ export default function MailHistory({
               className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"
             >
               <div className="min-w-0">
-                {entry.kind === "internal" && entry.subject && (
+                {entry.kind !== "test" && entry.subject && (
                   <p className="font-medium break-all text-gray-900 dark:text-white">
                     {entry.subject}
                   </p>
