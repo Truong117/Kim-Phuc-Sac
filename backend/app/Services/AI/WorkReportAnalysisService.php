@@ -31,6 +31,8 @@ class WorkReportAnalysisService
         $settings['instructions_hash'] = hash('sha256', WorkReportAnalysisOutput::instructions());
         $settings['schema_hash'] = WorkReportSnapshot::hash(WorkReportAnalysisOutput::schema());
 
+        $settings = [...$settings, ...WorkReportSummaryContract::settings()];
+
         return $settings;
     }
 
@@ -247,7 +249,8 @@ class WorkReportAnalysisService
         // Output caps affect generation capacity, not already validated content.
         // Monthly policy does not alter content. Model, prices, source and privacy still match.
         $settings = WorkReportBudgetPolicy::contentSettings($settings);
-        unset($settings['employee_output_tokens'], $settings['summary_output_tokens']);
+        unset($settings['employee_output_tokens'], $settings['summary_output_tokens'],
+            $settings['summary_contract_version'], $settings['summary_schema_hash'], $settings['summary_instructions_hash']);
 
         return WorkReportSnapshot::hash($settings);
     }
