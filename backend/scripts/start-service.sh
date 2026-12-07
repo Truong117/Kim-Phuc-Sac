@@ -24,12 +24,13 @@ pause() {
 }
 
 case "${1:-service}" in
-    worker|recovery|daily-worker|daily-recovery|daily-scheduler|social-worker|facebook-scheduler|report-scheduler|cost-alerts)
+    worker|recovery|daily-worker|daily-recovery|daily-scheduler|social-worker|facebook-scheduler|report-scheduler|cost-alerts|report-reminders)
         mode=$1
         trap stop_child TERM INT
         # On the first rollout, let the old unsupervised container leave the queue.
         case "$mode" in
             social-worker|facebook-scheduler) pause "${SOCIAL_METRICS_BOOT_DELAY_SECONDS:-60}" ;;
+            report-reminders) pause "${REPORT_REMINDERS_BOOT_DELAY_SECONDS:-0}" ;;
             report-scheduler) pause "${REPORT_AUTOMATION_BOOT_DELAY_SECONDS:-60}" ;;
             daily-*) pause "${DAILY_REPORT_AI_BOOT_DELAY_SECONDS:-60}" ;;
             *) pause "${WORK_REPORT_AI_BOOT_DELAY_SECONDS:-60}" ;;
@@ -50,6 +51,7 @@ case "${1:-service}" in
                     ;;
                 facebook-scheduler) php -d max_execution_time=0 artisan facebook-analytics:dispatch & ;;
                 report-scheduler) php -d max_execution_time=0 artisan report-automation:tick & ;;
+                report-reminders) php -d max_execution_time=0 artisan report-reminders:tick & ;;
                 cost-alerts) php -d max_execution_time=0 artisan ai-cost-alerts:tick & ;;
                 daily-recovery) php -d max_execution_time=0 artisan daily-report-ai:recover & ;;
                 daily-scheduler) php -d max_execution_time=0 artisan daily-report-ai:dispatch & ;;
@@ -69,7 +71,7 @@ case "${1:-service}" in
                     pause 2
                     ;;
                 daily-scheduler|facebook-scheduler|cost-alerts) pause 300 ;;
-                report-scheduler) pause 60 ;;
+                report-scheduler|report-reminders) pause 60 ;;
                 *) pause 60 ;;
             esac
         done
@@ -89,11 +91,13 @@ social_worker=
 facebook_scheduler=
 report_scheduler=
 cost_alerts=
+report_reminders=
 web=
 monitor=
 shutdown() {
     trap '' TERM INT
     [ -z "$monitor" ] || kill -TERM "$monitor" 2>/dev/null || :
+    [ -z "$report_reminders" ] || kill -TERM "$report_reminders" 2>/dev/null || :
     [ -z "$cost_alerts" ] || kill -TERM "$cost_alerts" 2>/dev/null || :
     # Stop producers first, then let queue consumers finish their in-flight jobs.
     [ -z "$report_scheduler" ] || kill -TERM "$report_scheduler" 2>/dev/null || :
@@ -104,6 +108,7 @@ shutdown() {
     [ -z "$daily_worker" ] || kill -TERM "$daily_worker" 2>/dev/null || :
     [ -z "$worker" ] || kill -TERM "$worker" 2>/dev/null || :
     [ -z "$recovery" ] || kill -TERM "$recovery" 2>/dev/null || :
+    [ -z "$report_reminders" ] || wait "$report_reminders" 2>/dev/null || :
     [ -z "$cost_alerts" ] || wait "$cost_alerts" 2>/dev/null || :
     [ -z "$report_scheduler" ] || wait "$report_scheduler" 2>/dev/null || :
     [ -z "$facebook_scheduler" ] || wait "$facebook_scheduler" 2>/dev/null || :
@@ -211,9 +216,22 @@ case "$cost_alert_mode" in
     *) echo 'Invalid AI_COST_ALERTS_SCHEDULER_MODE.' >&2; shutdown 1 ;;
 esac
 
+# Independent from all AI switches. Free-server wakeups never catch up past cutoff.
+reminder_mode=$(php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo config("report_reminders.enabled") ? config("report_reminders.scheduler_mode", "off") : "off";') || shutdown 1
+case "$reminder_mode" in
+    embedded)
+        sh "$script" report-reminders &
+        report_reminders=$!
+        echo 'Daily report reminder checker started (60-second interval).'
+        ;;
+    external|off) ;;
+    *) echo 'Invalid REPORT_REMINDERS_SCHEDULER_MODE.' >&2; shutdown 1 ;;
+esac
+
 while kill -0 "$web" 2>/dev/null; do
     # A failed supervisor loop must fail the container, allowing Render to restart it.
-    if { [ -n "$cost_alerts" ] && ! kill -0 "$cost_alerts" 2>/dev/null; } || \
+    if { [ -n "$report_reminders" ] && ! kill -0 "$report_reminders" 2>/dev/null; } || \
+        { [ -n "$cost_alerts" ] && ! kill -0 "$cost_alerts" 2>/dev/null; } || \
         { [ -n "$report_scheduler" ] && ! kill -0 "$report_scheduler" 2>/dev/null; } || \
         { [ -n "$facebook_scheduler" ] && ! kill -0 "$facebook_scheduler" 2>/dev/null; } || \
         { [ -n "$worker" ] && ! kill -0 "$worker" 2>/dev/null; } || \
