@@ -41,7 +41,8 @@ final class WorkReportAnalysisOutput
             && is_string($settings['instructions_hash'] ?? null)
             && is_string($settings['schema_hash'] ?? null)
             && hash_equals(hash('sha256', self::instructions($settings)), $settings['instructions_hash'])
-            && hash_equals(WorkReportSnapshot::hash(self::schema()), $settings['schema_hash']);
+            && hash_equals(WorkReportSnapshot::hash(self::schema()), $settings['schema_hash'])
+            && WorkReportSummaryContract::supported($settings);
     }
 
     public static function assertExecutable(array $settings): void
@@ -76,17 +77,17 @@ final class WorkReportAnalysisOutput
     public static function validate(array $result, array $reports, bool $currentContract = false, bool $conciseWeekly = false): void
     {
         if (array_diff(array_keys($result), [...self::SECTIONS, 'quantity_observations', 'work_totals', 'work_groups']) || array_diff(self::SECTIONS, array_keys($result))) {
-            throw new RuntimeException('AI_INVALID_SCHEMA');
+            throw new WorkReportOutputException('unexpected_or_missing_fields', 'result');
         }
         if ($currentContract && (! array_key_exists('work_groups', $result) || ! array_key_exists('quantity_observations', $result))) {
-            throw new RuntimeException('AI_INVALID_SCHEMA');
+            throw new WorkReportOutputException('missing_current_fields', 'result');
         }
         if (array_key_exists('work_groups', $result)) {
             WorkReportGroupedWork::validate($result['work_groups'], $reports, false);
         }
         if (array_key_exists('quantity_observations', $result)) {
             if (! is_array($result['quantity_observations']) || ! array_is_list($result['quantity_observations'])) {
-                throw new RuntimeException('AI_INVALID_SCHEMA');
+                throw new WorkReportOutputException('expected_list', 'quantity_observations');
             }
             WorkReportWorkTotals::normalize($result['quantity_observations'], $reports);
         }
@@ -98,17 +99,25 @@ final class WorkReportAnalysisOutput
         }
         foreach (self::SECTIONS as $field) {
             if (! is_array($result[$field]) || ! array_is_list($result[$field]) || count($result[$field]) > 12) {
-                throw new RuntimeException('AI_INVALID_SCHEMA');
+                throw new WorkReportOutputException('expected_list_max_12', $field);
             }
-            foreach ($result[$field] as $claim) {
-                if (! is_array($claim) || ($field !== 'recommendations' && count($claim) !== 2) || ! is_string($claim['text'] ?? null)
-                    || trim($claim['text']) === '' || strlen($claim['text']) > 2000
-                    || ! is_array($claim['evidence'] ?? null) || ! array_is_list($claim['evidence'])
+            foreach ($result[$field] as $index => $claim) {
+                $location = $field.'.'.$index;
+                if (! is_array($claim) || ($field !== 'recommendations' && count($claim) !== 2)) {
+                    throw new WorkReportOutputException('invalid_claim_fields', $location);
+                }
+                if (! is_string($claim['text'] ?? null) || trim($claim['text']) === '') {
+                    throw new WorkReportOutputException('non_empty_text_required', $location.'.text');
+                }
+                if (strlen($claim['text']) > 2000) {
+                    throw new WorkReportOutputException('text_exceeds_2000_bytes', $location.'.text');
+                }
+                if (! is_array($claim['evidence'] ?? null) || ! array_is_list($claim['evidence'])
                     || count($claim['evidence']) < 1 || count($claim['evidence']) > 12) {
-                    throw new RuntimeException('AI_INVALID_SCHEMA');
+                    throw new WorkReportOutputException('evidence_list_1_to_12_required', $location.'.evidence');
                 }
                 if ($field === 'recommendations') {
-                    WorkReportDecision::validate($claim, $currentContract, $conciseWeekly);
+                    WorkReportDecision::validate($claim, $currentContract, $conciseWeekly, $field.'.'.$index);
                 }
                 foreach ($claim['evidence'] as $ref) {
                     if (! is_array($ref) || count($ref) !== 3 || ! is_int($ref['report_id'] ?? null)

@@ -74,6 +74,7 @@ class WorkReportAnalysisProvider
             'max_content_executions' => min((int) $settings['unit_attempts'], max(1, (int) config('work_report_ai.unit_attempts', 2)))]);
         $stage = str_starts_with($unit->unit_key, 'employee:') ? 'employee'
             : (str_starts_with($unit->unit_key, 'summary:batch:') ? 'summary_batch' : 'summary');
+        $summaryContract = $stage !== 'employee' && WorkReportSummaryContract::enabled($settings);
         // The gateway additionally hashes the exact prepared input, instructions, schema,
         // model and output limit. Unit/run IDs and requester UUIDs must not reset execution.
         $key = WorkReportSnapshot::hash([(string) config('app.env'), $run->scope_hash,
@@ -82,8 +83,10 @@ class WorkReportAnalysisProvider
             organizationId: (int) $run->organization_id,
             requestedByUserId: (int) $run->requested_by_user_id,
             feature: 'work_report_analysis', idempotencyKey: 'work-content-v1:'.$key,
-            instructions: WorkReportAnalysisOutput::instructions($settings), input: $input,
-            schemaName: 'kps_work_report_analysis_v3_2', schema: WorkReportAnalysisOutput::schema(),
+            instructions: WorkReportAnalysisOutput::instructions($settings)
+                .($summaryContract ? "\n".WorkReportSummaryContract::instructions() : ''), input: $input,
+            schemaName: $summaryContract ? 'kps_work_report_summary_v1' : 'kps_work_report_analysis_v3_2',
+            schema: $summaryContract ? WorkReportSummaryContract::schema() : WorkReportAnalysisOutput::schema(),
             maxOutputTokens: $tokens,
         );
 
