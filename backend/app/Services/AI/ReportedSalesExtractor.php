@@ -110,8 +110,26 @@ final class ReportedSalesExtractor
                     'value' => null, 'kind' => 'unscoped', 'reason' => 'number'];
             }
         }
+        $retailValues = [];
+        foreach ($retail ?? [] as $fact) {
+            if ($fact['reason'] === null && $fact['value'] !== null) {
+                $key = json_encode([$fact['metric'], $fact['unit'], $fact['order']]);
+                $retailValues[$key][$fact['value']] = true;
+            }
+        }
         $unique = [];
         foreach ($facts as $fact) {
+            if ($retail !== null && ! array_key_exists('retail_signature', $fact) && $fact['reason'] === null && $fact['value'] !== null) {
+                $key = json_encode([$fact['metric'], $fact['unit'], $fact['order']]);
+                if (isset($retailValues[$key][$fact['value']])) {
+                    // The declared retail result repeated in title/note is still one sale.
+                    continue;
+                }
+                if (isset($retailValues[$key]) && $fact['kind'] !== 'day') {
+                    // A different unscoped value in the same item is not a day total.
+                    $fact['reason'] = 'conflicting_totals';
+                }
+            }
             // The same fact repeated in content/result/note is one source fact.
             $key = json_encode(array_intersect_key($fact, array_flip(['metric', 'unit', 'value', 'kind', 'order', 'reason', 'quote'])));
             $unique[$key] ??= $fact;
