@@ -30,3 +30,14 @@ Every value is labeled as reported revenue/sold quantity. `source_report_count /
 `doanh số 4.800.000 (2 dưỡng sáng, 2 B5, tặng 1 dưỡng sáng và 3 miếng mặt nạ)` records 4,800,000 VND and four sold products. The gift segment is excluded; B5 remains a product name and never means a quantity of five.
 
 `doanh số: 7.000.000 (khách M2: 4.500.000. kem đêm, kem ngày, mặt nạ, B5 và tặng 1 B5), (khách M5: 2.500.000. kem đêm, 1 dưỡng sáng và tặng 5 miếng mặt nạ)` records the declared 7,000,000 VND once. Customer amounts are detail, not additional revenue. Product names without quantities do not imply one item; quantity is `needs_confirmation` while revenue stays `confirmed`. Customer consultation references such as M2/M3/A06 are neither money nor sold quantities.
+
+
+## Multiple retail items and nested gift notes
+
+Each separately reported retail work item with its own declared amount and product/customer detail is an entry unless its wording explicitly identifies a daily total. Different entries are added, even for the same employee and date. A daily total (for example `Tổng doanh số ...` or `Doanh số hôm nay ...`) supersedes its details for both revenue and product quantities; it is never added on top of them. Contradictory totals, repeated order IDs and identical unidentified retail entries still require review. A different recognizable order ID may identify a legitimate second sale of the same products.
+
+For example, two separate work items reporting `Doanh số 4.200.000 vnđ (2 điều trị, 1 dưỡng sáng da, tặng 1 dưỡng sáng da)` and `Doanh số 10.800.000 vnđ (3 B5, 3 căng bóng, 3 dưỡng sáng (tặng mỗi thứ 1 loại và 5 miếng mặt nạ))` contribute **15,000,000 VND and 12 sold products**. Gift quantities are excluded. Nested parentheses are read by depth so a gift note cannot hide the outer paid-product list or later paid products.
+
+Missing product counts, malformed parentheses, a count that includes an unspecified gift allocation, or unscoped products outside the detail remain quantity issues. They do not erase an explicitly declared revenue amount. Cumulative/previously reported amounts are not new sales. Product names without a count still never imply one product; package units are not converted into products.
+
+The corrected metrics are recomputed when reading the same authorized sources or saved frozen snapshot, including Word exports. Existing saved AI commentary is retained. No regeneration, provider request, migration or edit to the employee report is required to fix these source-statistic cards.
