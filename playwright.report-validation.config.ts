@@ -26,10 +26,11 @@ export default defineConfig({
     "social-metrics-ui.spec.ts",
     "mail-foundation-ui.spec.ts",
     "mail-compose-ui.spec.ts",
+    "reminder-mail-test-ui.spec.ts",
   ],
   workers: 1,
   // Budget for the complete serial regression suite; leave one minute before the CI step timeout.
-  globalTimeout: process.env.CI ? 12 * 60 * 1000 : undefined,
+  globalTimeout: process.env.CI ? 14 * 60 * 1000 : undefined,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   reporter: "list",

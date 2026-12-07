@@ -7,11 +7,13 @@ use App\Models\MailConnection;
 use App\Models\MailMessage;
 use App\Models\OrganizationMembership;
 use App\Services\AI\AiCostAlertAccess;
+use App\Services\Mail\DailyReportReminderTests;
 use App\Services\Mail\MailAccess;
 use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailConnectionService;
 use App\Services\Mail\MailOutbox;
 use App\Services\Mail\MailPresentation;
+use App\Services\Mail\ReportEmailPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -57,6 +59,7 @@ class MailController extends Controller
         return response()->json(['data' => OrganizationMembership::query()->where('organization_id', $member->organization_id)->where('is_active', true)->where('is_default', true)
             ->with(['user:id,name,email', 'department:id,name'])->get()->filter(fn ($member) => $member->user !== null)->unique('user_id')->sortBy('user.name')->values()->map(fn ($member) => [
                 'id' => (string) $member->user_id, 'name' => $member->user->name, 'email' => $member->user->email, 'department' => $member->department?->name,
+                'reminder_test_allowed' => ReportEmailPolicy::reason($member->user->email) === null,
                 'test_allowed' => filter_var($member->user->email, FILTER_VALIDATE_EMAIL) !== false && $this->outbox->allowedTestEmail($member->user->email),
                 'send_allowed' => filter_var($member->user->email, FILTER_VALIDATE_EMAIL) !== false,
             ])]);
@@ -116,6 +119,45 @@ class MailController extends Controller
         $this->outbox->process($message->id);
 
         return response()->json(['data' => $this->messagePayload($message->fresh())], 202);
+    }
+
+    public function reminderTestPreview(Request $request): JsonResponse
+    {
+        $this->access->require($request->user());
+        $this->requireAvailable();
+
+        return response()->json(['data' => app(DailyReportReminderTests::class)->preview()])->header('Cache-Control', 'no-store');
+    }
+
+    public function sendReminderTest(Request $request): JsonResponse
+    {
+        $this->access->require($request->user());
+        $this->requireAvailable();
+        $input = $request->validate([
+            'recipient_user_id' => ['required', 'integer', 'min:1'], 'request_key' => ['required', 'uuid'],
+            'preview_fingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'recipients' => ['prohibited'], 'to' => ['prohibited'], 'email' => ['prohibited'], 'cc' => ['prohibited'], 'bcc' => ['prohibited'],
+            'subject' => ['prohibited'], 'body' => ['prohibited'], 'html' => ['prohibited'], 'kind' => ['prohibited'],
+            'organization_id' => ['prohibited'], 'provider' => ['prohibited'], 'reminder_context' => ['prohibited'],
+        ]);
+        $message = app(DailyReportReminderTests::class)->send($request->user(), (int) $input['recipient_user_id'], $input['request_key'], $input['preview_fingerprint']);
+
+        return response()->json(['data' => $this->messagePayload($message)], 202)->header('Cache-Control', 'no-store');
+    }
+
+    public function reminderTestStatus(Request $request, string $key): JsonResponse
+    {
+        $member = $this->access->require($request->user());
+        abort_unless($this->schemaReady(), 503);
+        $message = MailMessage::query()->where('organization_id', $member->organization_id)->where('created_by', $request->user()->id)
+            ->where('kind', DailyReportReminderTests::KIND)->where('request_key', $key)->firstOrFail();
+
+        return response()->json(['data' => $this->messagePayload($message)])->header('Cache-Control', 'no-store');
+    }
+
+    public function processReminderTest(Request $request, string $id): JsonResponse
+    {
+        return $this->processOwnedMessage($request, $id, DailyReportReminderTests::KIND);
     }
 
     private function messagePayload(MailMessage $message): array
