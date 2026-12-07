@@ -8,6 +8,11 @@ final class DailyReportReminderGuard
 {
     public function authorize(MailMessage $message): void
     {
+        if ($message->kind === DailyReportReminderTests::KIND) {
+            app(DailyReportReminderTests::class)->authorize($message);
+
+            return;
+        }
         if ($message->kind !== DailyReportReminders::KIND) {
             return;
         }

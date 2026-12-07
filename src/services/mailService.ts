@@ -36,6 +36,7 @@ export interface MailRecipient {
   name: string;
   email: string;
   department: string | null;
+  reminder_test_allowed?: boolean;
   test_allowed: boolean;
   send_allowed: boolean;
 }
@@ -125,4 +126,39 @@ export const readMailContent = (id: string, signal?: AbortSignal) =>
   apiRequest<{ data: { subject: string; body: string } }>(
     `/api/integrations/mail/messages/${encodeURIComponent(id)}/content`,
     { signal },
+  );
+
+export interface ReminderTestPreview {
+  subject: string;
+  body: string;
+  fingerprint: string;
+}
+export const getReminderTestPreview = () =>
+  apiRequest<{ data: ReminderTestPreview }>(
+    "/api/integrations/mail/reminder-tests/preview",
+  );
+export const sendReminderTest = (
+  recipientId: string,
+  requestKey: string,
+  fingerprint: string,
+) =>
+  apiRequest<{ data: MailHistoryEntry }>(
+    "/api/integrations/mail/reminder-tests",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        recipient_user_id: Number(recipientId),
+        request_key: requestKey,
+        preview_fingerprint: fingerprint,
+      }),
+    },
+  );
+export const getReminderTestStatus = (key: string) =>
+  apiRequest<{ data: MailHistoryEntry }>(
+    `/api/integrations/mail/reminder-tests/${encodeURIComponent(key)}`,
+  );
+export const processReminderTest = (id: string) =>
+  apiRequest<{ data: MailHistoryEntry }>(
+    `/api/integrations/mail/reminder-tests/${encodeURIComponent(id)}/process`,
+    { method: "POST" },
   );

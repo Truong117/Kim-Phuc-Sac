@@ -50,6 +50,11 @@ class MailOutbox
         return $this->queueMessage($actor, $recipientId, $requestKey, DailyReportReminders::KIND, $subject, $body, reminderContext: $context);
     }
 
+    public function queueDailyReportReminderTest(User $actor, int $recipientId, string $requestKey, string $subject, string $body, array $context): MailMessage
+    {
+        return $this->queueMessage($actor, $recipientId, $requestKey, DailyReportReminderTests::KIND, $subject, $body, reminderContext: $context);
+    }
+
     private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null, ?array $reminderContext = null): MailMessage
     {
         $membership = $this->access->require($actor);
@@ -160,7 +165,7 @@ class MailOutbox
             $transport = $this->transports->resolve($message->provider);
             $receipt = $transport->send($connection, new OutboundMail($message->id, $connection->email, $payload['from_name'] ?? $this->configuration->fromName(), $payload['to'], $payload['subject'], $payload['text'],
                 ($payload['layout'] ?? null) === MailPresentation::LAYOUT ? MailPresentation::render($payload['text']) : null,
-                $message->kind === DailyReportReminders::KIND ? fn () => app(DailyReportReminderGuard::class)->authorize($message) : null));
+                in_array($message->kind, [DailyReportReminders::KIND, DailyReportReminderTests::KIND], true) ? fn () => app(DailyReportReminderGuard::class)->authorize($message) : null));
             $message->fill(['status' => 'accepted', 'provider_message_id' => $receipt, 'accepted_at' => now(), 'error_code' => null])->save();
         } catch (MailDeliveryException $e) {
             $retry = $e->outcome === 'retry' && $message->attempts < 3;
