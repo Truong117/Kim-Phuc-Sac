@@ -27,7 +27,7 @@ final class ReportedRetailSale
         }
         // A product/customer breakdown belongs to this work item, not automatically
         // to the whole day. Only an explicit daily total supersedes transaction lines.
-        $kind = $base['order'] === null && preg_match('/tổng\s+doanh\s*(?:thu|số)|hôm nay|trong ngày|doanh\s*(?:thu|số) ngày/iu', ($item['content'] ?? '').' '.$head[0]) ? 'day' : 'entry';
+        $kind = $base['order'] === null && preg_match('/tổng\s+doanh\s*(?:thu|số)|doanh\s*(?:thu|số)\s+(?:(?:của|cả)\s+)?(?:(?:hôm nay|trong ngày)(?!\pL)|ngày(?:\s|[:=]|$))/iu', ($item['content'] ?? '').' '.$head[0]) ? 'day' : 'entry';
         $base['retail_signature'] = $kind === 'entry' && $base['order'] === null
             ? hash('sha256', json_encode([$amount, mb_strtolower(preg_replace('/\s+/u', '', substr($text, strlen($head[0]))))])) : null;
         $facts = [[...$base, 'metric' => 'revenue', 'unit' => 'VND', 'value' => $amount, 'kind' => $kind,

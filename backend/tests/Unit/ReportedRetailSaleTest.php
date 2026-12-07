@@ -67,6 +67,28 @@ class ReportedRetailSaleTest extends TestCase
         $this->assertNull($this->reportItems($items)['revenue']['value']);
     }
 
+    public function test_a_today_work_caption_does_not_turn_distinct_sales_into_daily_totals(): void
+    {
+        $items = $this->sales();
+        foreach ($items as &$item) {
+            $item['content'] = 'Bán hàng hôm nay';
+        }
+        unset($item);
+        $totals = $this->reportItems($items);
+        $this->assertSame('15000000', $totals['revenue']['value']);
+        $this->assertSame('12', $totals['quantity']['value']);
+    }
+
+    public function test_revenue_qualified_as_today_or_in_the_day_is_still_a_day_total(): void
+    {
+        foreach (['Doanh số hôm nay', 'Doanh số trong ngày'] as $label) {
+            $items = [...$this->sales(), ['item_id' => 3, 'content' => 'Bán hàng', 'result' => $label.' 15.000.000 vnđ (2 điều trị, 4 dưỡng sáng da, 3 B5, 3 căng bóng)', 'note' => '']];
+            $totals = $this->reportItems($items);
+            $this->assertSame('15000000', $totals['revenue']['value']);
+            $this->assertSame('12', $totals['quantity']['value']);
+        }
+    }
+
     public function test_known_revenue_still_adds_when_a_retail_item_lacks_product_quantity(): void
     {
         $items = $this->sales();
