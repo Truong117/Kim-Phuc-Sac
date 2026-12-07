@@ -73,6 +73,10 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         Route::get('/capabilities', [MailController::class, 'capabilities']);
         Route::get('/', [MailController::class, 'show']);
         Route::get('/recipients', [MailController::class, 'recipients']);
+        Route::get('/reminder-tests/preview', [MailController::class, 'reminderTestPreview'])->middleware('throttle:30,1,reminder-test-preview');
+        Route::post('/reminder-tests', [MailController::class, 'sendReminderTest'])->middleware('throttle:6,1,reminder-test-send');
+        Route::get('/reminder-tests/{key}', [MailController::class, 'reminderTestStatus'])->whereUuid('key')->middleware('throttle:60,1,reminder-test-status');
+        Route::post('/reminder-tests/{id}/process', [MailController::class, 'processReminderTest'])->whereUuid('id')->middleware('throttle:30,1,reminder-test-process');
         Route::post('/connect', [MailController::class, 'connect'])->middleware('throttle:3,1,mail-connect');
         Route::delete('/connection', [MailController::class, 'disconnect'])->middleware('throttle:3,1,mail-disconnect');
         Route::post('/test', [MailController::class, 'sendTest'])->middleware('throttle:3,1,mail-test');

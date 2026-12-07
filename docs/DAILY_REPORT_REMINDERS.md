@@ -47,6 +47,22 @@ php artisan report-reminders:status
 
 Lệnh chỉ đọc cấu hình và tối đa 30 bản ghi gần nhất của loại thư này; không gọi Gmail/AI. Lịch sử chi tiết cũng nằm trong Tích hợp → Mail.
 
+## Gửi thử riêng một người ngay trên giao diện
+
+Trong **Tích hợp → Mail**, bấm **Gửi thử mail nhắc báo cáo**, chọn đúng một tài khoản đang hoạt động có email thật, xem nội dung rồi bấm **Gửi thử ngay cho người đã chọn**. Tài khoản có quyền Mail hiện có (OWNER/ADMIN/EXECUTIVE_ASSISTANT) được dùng nút này; không mở quyền cho các vai trò khác.
+
+Thư có nhãn **[GỬI THỬ]**, ghi rõ là mô phỏng và không xác nhận người nhận đang thiếu báo cáo. Có thể thử với chính mình, kể cả OWNER, người đã báo cáo, ngày nghỉ, trước/sau giờ khóa; không cần thay đổi giờ khóa, bật tổng hợp AI hoặc thêm biến môi trường. Vẫn cần kết nối Gmail và hai cờ gửi mail hiện có đang bật. Có thể dùng trên staging khi nhắc tự động đang tắt.
+
+Mẫu xem trước do server tạo; dấu vân tay nội dung được kiểm tra trước khi tạo lượt. Client không được gửi nội dung, email ngoài KPS, CC/BCC hay danh sách nhiều người. Mỗi tài khoản gửi tạo tối đa một lượt thử mới trong 60 giây, có khóa DB chống vượt giới hạn khi chạy nhiều instance.
+
+Loại thư riêng `report_reminder_test` dùng UUID của lượt thử, không chiếm khóa nhắc thật của nhân viên/ngày, không sửa báo cáo hoặc lịch nghỉ. Không gọi AI. Mail được thử gửi trong chính request HTTP nên không cần chờ scheduler hoặc worker. Nếu bị rate limit Gmail, giao diện chỉ thử lại đúng thư đang chờ khi người dùng yêu cầu; mọi lần thử vẫn tái kiểm tra quyền/email/kết nối và hết hạn sau 10 phút, kể cả sau refresh OAuth.
+
+Lượt được lưu trước khi gửi trong sessionStorage theo người/tổ chức. Mất mạng hoặc tải lại trang: mở lại nút thử và bấm **Tải lại / kiểm tra kết quả**; chỉ đọc trạng thái, không tự gửi thêm. Nếu server chưa ghi nhận, thao tác gửi tiếp vẫn dùng đúng khóa cũ. Trạng thái unknown/sending không có nút tạo lượt mới hoặc tự retry. Nếu trình duyệt chặn lưu trữ, chặn gửi trước khi gọi API. Lịch sử Mail hiển thị tiêu đề thử và trạng thái, không cho phát lại qua compose.
+
+Nút này kiểm tra mẫu mail và đường gửi Gmail đến người được chọn; kết quả không tự xác nhận cấu hình actor/scheduler hay quy tắc thiếu báo cáo của luồng tự động. Cửa sổ trước giờ khóa và các điều kiện của nhắc thật vẫn giữ nguyên.
+
+API: GET `/api/integrations/mail/reminder-tests/preview` và GET `/api/integrations/mail/reminder-tests/{request_key}` chỉ đọc; POST `/api/integrations/mail/reminder-tests` gửi thử một người; POST `/api/integrations/mail/reminder-tests/{id}/process` chỉ xử lý lượt do chính người gọi tạo. Đọc trạng thái không gọi Gmail/AI.
+
 ## Nội dung thư mẫu
 
 **[KPS] Nhắc báo cáo ngày 05/12/2026 trước 23:00**

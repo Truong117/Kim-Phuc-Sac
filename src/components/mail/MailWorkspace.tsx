@@ -14,6 +14,7 @@ import {
   type MailStatus,
 } from "@/services/mailService";
 import MailHistory from "./MailHistory";
+import ReminderMailTest from "./ReminderMailTest";
 import MailRecipientPicker from "./MailRecipientPicker";
 import MailTestDialog from "./MailTestDialog";
 import MailComposer from "./MailComposer";
@@ -28,6 +29,7 @@ export default function MailWorkspace() {
   const [recipients, setRecipients] = useState<MailRecipient[]>([]);
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [composeBusy, setComposeBusy] = useState(false);
+  const [reminderBusy, setReminderBusy] = useState(false);
   const [mode, setMode] = useState<"internal" | "test">(() => {
     try {
       return sessionStorage.getItem(`${requestStorageKey}:mode`) === "test"
@@ -38,7 +40,7 @@ export default function MailWorkspace() {
     }
   });
   const batch = useMailTestBatch(requestStorageKey);
-  const busy = connectionBusy || batch.busy || composeBusy;
+  const busy = connectionBusy || batch.busy || composeBusy || reminderBusy;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(() => {
     const result = new URLSearchParams(window.location.search).get(
@@ -158,6 +160,14 @@ export default function MailWorkspace() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <ReminderMailTest
+              key={requestStorageKey}
+              recipients={recipients}
+              storageKey={`${requestStorageKey}:report-reminder`}
+              disabled={busy || !ready || !connected || !data.send_enabled}
+              onBusyChange={setReminderBusy}
+              onComplete={load}
+            />
             <Button
               variant="outline"
               disabled={busy}
@@ -253,7 +263,11 @@ export default function MailWorkspace() {
           fromName={fromName}
           fromEmail={data.email || data.expected_email}
           disabled={
-            connectionBusy || !ready || !connected || !data.send_enabled
+            connectionBusy ||
+            reminderBusy ||
+            !ready ||
+            !connected ||
+            !data.send_enabled
           }
           onBusyChange={setComposeBusy}
           onComplete={load}
