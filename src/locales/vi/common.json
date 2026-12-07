@@ -3091,6 +3091,7 @@
       "cancelled": "Đã hủy"
     },
     "errors": {
+      "REPORT_REMINDER_TEST_EXPIRED": "Lượt gửi thử đã quá 10 phút; thư bị hủy và không tự gửi lại.",
       "REPORT_REMINDER_EXPIRED": "Đã bỏ qua nhắc nhở vì ngoài khoảng một tiếng trước giờ khóa.",
       "REPORT_REMINDER_DISABLED": "Đã hủy nhắc nhở do chức năng gửi mail đã tắt.",
       "REPORT_REMINDER_CONTEXT_CHANGED": "Đã hủy nhắc nhở do cấu hình hoặc kỳ báo cáo thay đổi.",
@@ -5016,5 +5017,24 @@
     "historyError": "Chưa tải được lịch sử tiếp theo. Hãy thử lại.",
     "more": "Xem biến động cũ hơn",
     "loading": "Đang tải…"
+  },
+  "reminderTest": {
+    "open": "Gửi thử mail nhắc báo cáo",
+    "description": "Chọn một tài khoản KPS có email thật. Thư được đánh dấu GỬI THỬ, có thể gửi ngay dù đã báo cáo, vào ngày nghỉ hoặc ngoài giờ nhắc. Lượt thử không thay thế nhắc tự động và không thay đổi giờ khóa.",
+    "recipient": "Người nhận duy nhất",
+    "choose": "Chọn một người nhận",
+    "noRecipients": "Chưa có tài khoản đang hoạt động có email thật hợp lệ.",
+    "send": "Gửi thử ngay cho người đã chọn",
+    "retryQueued": "Thử lại thư đang chờ",
+    "refresh": "Tải lại / kiểm tra kết quả",
+    "close": "Đóng",
+    "newTest": "Tạo lượt thử mới",
+    "accepted": "Gmail đã nhận thư thử. Kiểm tra inbox/spam của người được chọn; trạng thái này chưa xác nhận đã giao hoặc đã đọc.",
+    "savedRequest": "Lượt thử được lưu để tránh gửi trùng khi mất mạng hoặc tải lại trang. Kiểm tra kết quả chỉ đọc trạng thái, không gửi lại thư.",
+    "loadError": "Chưa tải được nội dung hoặc trạng thái. Bấm Tải lại / kiểm tra kết quả trước khi tiếp tục.",
+    "validationError": "Người nhận hoặc nội dung xem trước đã thay đổi. Tải lại, kiểm tra người nhận rồi gửi thử.",
+    "cooldown": "Mỗi tài khoản gửi được tạo tối đa một lượt thử mới mỗi phút. Chờ đủ một phút rồi thử lại cùng lượt.",
+    "uncertain": "Chưa xác nhận được kết quả. Giữ nguyên lượt thử và bấm Tải lại / kiểm tra kết quả; không tự tạo lượt mới.",
+    "storageError": "Không lưu được lượt thử trên trình duyệt. Chưa gửi thư; cần cho phép lưu trữ rồi thử lại."
   }
 }

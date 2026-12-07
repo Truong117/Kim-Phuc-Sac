@@ -179,19 +179,9 @@ final class DailyReportReminders
                 return null;
             }
             $cutoff = $this->clock->cutoffForDate($date);
-            $origin = rtrim((string) config('kps_mail.frontend_url'), '/');
-            abort_unless(filter_var($origin, FILTER_VALIDATE_URL) && parse_url($origin, PHP_URL_SCHEME) === 'https'
-                && ! parse_url($origin, PHP_URL_USER) && ! parse_url($origin, PHP_URL_QUERY) && ! parse_url($origin, PHP_URL_FRAGMENT), 409, 'REPORT_REMINDER_FRONTEND_URL_REQUIRED');
-            $displayDate = $this->clock->inBusinessTimezone($cutoff)->format('d/m/Y');
-            $time = $this->clock->inBusinessTimezone($cutoff)->format('H:i');
-            $body = implode("\n\n", ['Chào anh/chị,', 'NHẮC BÁO CÁO NGÀY '.$displayDate,
-                'Hệ thống chưa ghi nhận báo cáo công việc của anh/chị ngày '.$displayDate.'.',
-                'Vui lòng lưu báo cáo trước '.$time.' ngày '.$displayDate.' (múi giờ '.config('reports.timezone').'). Bản nháp trên thiết bị chưa được tính là đã báo cáo.',
-                'Mở báo cáo hôm nay: '.$origin.'/reports/new',
-                'Nếu anh/chị vừa lưu báo cáo, vui lòng bỏ qua thư này. Thư chỉ nhắc việc nộp báo cáo, không yêu cầu tất cả công việc phải hoàn thành.',
-                app(MailConfiguration::class)->fromName()]);
+            $mail = app(DailyReportReminderMail::class)->build($date);
 
-            return app(MailOutbox::class)->queueDailyReportReminder($actor, $recipientId, $key, '[KPS] Nhắc báo cáo ngày '.$displayDate.' trước '.$time, $body,
+            return app(MailOutbox::class)->queueDailyReportReminder($actor, $recipientId, $key, $mail['subject'], $mail['body'],
                 ['environment' => config('app.env'), 'report_date' => $date, 'cutoff_at' => $cutoff->toIso8601String()]);
         });
     }
