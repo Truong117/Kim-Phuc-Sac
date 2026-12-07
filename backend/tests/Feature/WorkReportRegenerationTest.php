@@ -9,6 +9,7 @@ use App\Services\AI\WorkReportAnalysisOutput;
 use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportAnalysisWorker;
 use App\Services\AI\WorkReportRegenerationService;
+use App\Services\AI\WorkReportSummaryContract;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -275,6 +276,52 @@ class WorkReportRegenerationTest extends TestCase
             ->assertAccepted()->assertJsonPath('data.id', $id);
         $this->postJson($path, ['idempotency_key' => $key, 'review_feedback' => 'Chi tiết hơn'])->assertConflict();
         $this->assertDatabaseCount('work_report_analyses', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_summary_contract_upgrade_reuses_legacy_employee_results_and_deduplicates_summary_only_recovery(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $settings = $source->analysis_config;
+        unset($settings['summary_contract_version'], $settings['summary_schema_hash'], $settings['summary_instructions_hash']);
+        $source->update(['analysis_config' => $settings, 'status' => 'partial', 'result' => null]);
+        $source->units()->where('unit_key', 'summary')->update(['status' => 'failed', 'error_code' => 'AI_INVALID_SCHEMA']);
+        $before = $source->units()->get()->toJson();
+        $path = $this->root.'/'.$this->source.'/regenerate';
+        $new = $this->postJson($path, ['idempotency_key' => (string) Str::uuid(), 'summary_only' => true])
+            ->assertAccepted()->assertJsonPath('data.status', 'completed')->assertJsonPath('data.reused_employee_units', 1)->json('data.id');
+        $run = WorkReportAnalysis::findOrFail($new);
+        $this->assertSame(WorkReportSummaryContract::VERSION, $run->analysis_config['summary_contract_version']);
+        $leaf = $run->units()->where('unit_key', 'like', 'employee:%')->firstOrFail();
+        $original = $source->units()->where('unit_key', 'like', 'employee:%')->firstOrFail();
+        $this->assertSame($original->result, $leaf->result);
+        $this->assertSame(0, $leaf->attempts);
+        $this->assertSame($before, $source->units()->get()->toJson());
+        $this->postJson($path, ['idempotency_key' => (string) Str::uuid(), 'summary_only' => true])
+            ->assertAccepted()->assertJsonPath('data.id', $new)->assertJsonPath('operation.reused_existing', true);
+        $full = $this->regenerate()->assertAccepted()->assertJsonPath('data.reused_employee_units', 1)->json('data.id');
+        $this->assertNotSame($new, $full);
+        $this->assertSame(0, WorkReportAnalysis::findOrFail($full)->units()->where('unit_key', 'like', 'employee:%')->firstOrFail()->attempts);
+        Http::assertNothingSent();
+    }
+
+    public function test_summary_contract_upgrade_cannot_reset_legacy_failed_employee_attempts(): void
+    {
+        $source = WorkReportAnalysis::findOrFail($this->source);
+        $settings = $source->analysis_config;
+        unset($settings['summary_contract_version'], $settings['summary_schema_hash'], $settings['summary_instructions_hash']);
+        $source->update(['analysis_config' => $settings, 'status' => 'partial', 'result' => null]);
+        $source->units()->where('unit_key', 'like', 'employee:%')->update([
+            'status' => 'failed', 'result' => null, 'error_code' => 'AI_INVALID_SCHEMA', 'attempts' => 2,
+        ]);
+        $this->extraReport($this->member('OFFICE_STAFF'), 'Nguồn mới');
+        Queue::fake();
+        $run = app(WorkReportAnalysisService::class)->request($this->owner, '2026-11-01', 1, null);
+        $leaf = $run->units()->where('unit_key', 'like', 'employee:'.$this->staff->id.':%')->firstOrFail();
+        $this->assertSame(2, $leaf->attempts);
+        app(WorkReportAnalysisWorker::class)->process($leaf->id);
+        $this->assertSame('AI_ATTEMPTS_EXHAUSTED', $leaf->refresh()->error_code);
+        $this->assertSame(2, $leaf->attempts);
         Http::assertNothingSent();
     }
 

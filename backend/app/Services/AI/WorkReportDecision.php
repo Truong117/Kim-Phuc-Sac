@@ -2,8 +2,6 @@
 
 namespace App\Services\AI;
 
-use RuntimeException;
-
 /** Management proposals remain suggestions, never assigned tasks or verified outcomes. */
 final class WorkReportDecision
 {
@@ -20,7 +18,7 @@ final class WorkReportDecision
         return $claim;
     }
 
-    public static function validate(array $claim, bool $currentContract, bool $conciseWeekly = false): void
+    public static function validate(array $claim, bool $currentContract, bool $conciseWeekly = false, string $location = 'recommendations'): void
     {
         $fields = ['text', 'evidence', 'priority', ...self::FIELDS];
         // Historic results stay readable/validatable without inventing missing reasoning.
@@ -29,13 +27,14 @@ final class WorkReportDecision
         }
         if (array_diff(array_keys($claim), $fields) || array_diff($fields, array_keys($claim))
             || ! in_array($claim['priority'] ?? null, ['high', 'normal'], true)) {
-            throw new RuntimeException('AI_INVALID_SCHEMA');
+            throw new WorkReportOutputException('invalid_decision_fields_or_priority', $location);
         }
         $requiredText = $conciseWeekly ? ['action', 'expected_outcome'] : array_diff(self::FIELDS, ['decision_needed']);
         foreach (self::FIELDS as $field) {
             if (! is_string($claim[$field]) || strlen($claim[$field]) > 2000
                 || (in_array($field, $requiredText, true) && trim($claim[$field]) === '')) {
-                throw new RuntimeException('AI_INVALID_SCHEMA');
+                throw new WorkReportOutputException(! is_string($claim[$field]) ? 'expected_string'
+                    : (strlen($claim[$field]) > 2000 ? 'text_exceeds_2000_bytes' : 'non_empty_text_required'), $location.'.'.$field);
             }
         }
     }

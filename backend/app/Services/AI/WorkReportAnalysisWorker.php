@@ -123,7 +123,7 @@ class WorkReportAnalysisWorker
             $stage = 'validate_output';
             WorkReportAnalysisOutput::validate($response['result'], $allowed, true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($run->analysis_config, (int) $run->days));
             if ($summaryUnit && ($response['result']['work_groups'] ?? []) !== []) {
-                throw new \RuntimeException('AI_INVALID_SCHEMA');
+                throw new WorkReportOutputException('summary_work_groups_must_be_empty', 'work_groups');
             }
             if (! $summaryUnit) {
                 $stage = 'validate_inventory';
@@ -193,6 +193,8 @@ class WorkReportAnalysisWorker
             // No report/provider payload or exception message enters application logs.
             Log::warning('Work report AI unit failed', ['analysis_id' => $run->id, 'unit_id' => $unit->id, 'error_code' => $code,
                 'validation_stage' => $stage,
+                'usage_record_id' => $response['usage_record_id'] ?? null,
+                ...($exception instanceof WorkReportOutputException ? ['output_reason' => $exception->reason, 'output_location' => $exception->location] : []),
                 ...($exception instanceof WorkReportEvidenceException ? ['evidence_reason' => $exception->reason, 'evidence_location' => $exception->location] : []),
             ]);
         }

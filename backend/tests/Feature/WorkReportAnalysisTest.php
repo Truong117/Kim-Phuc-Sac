@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\GenerateWorkReportAnalysis;
 use App\Models\AiDailyReportRun;
+use App\Models\AiUsageRecord;
 use App\Models\User;
 use App\Models\WorkReportAnalysis;
 use App\Models\WorkReportAnalysisUnit;
@@ -14,6 +15,7 @@ use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportAnalysisWorker;
 use App\Services\AI\WorkReportEvidence;
 use App\Services\AI\WorkReportSnapshot;
+use App\Services\AI\WorkReportSummaryContract;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -262,7 +264,7 @@ class WorkReportAnalysisTest extends TestCase
         Log::shouldHaveReceived('warning')->with('Work report AI unit failed', \Mockery::on(fn ($context) => $context['error_code'] === 'AI_INVALID_EVIDENCE' && $context['validation_stage'] === 'bind_evidence'
             && $context['evidence_reason'] === 'source_item_not_allowed'
             && $context['evidence_location'] === 'attention.0.evidence.0'
-            && array_diff(array_keys($context), ['analysis_id', 'unit_id', 'error_code', 'validation_stage', 'evidence_reason', 'evidence_location']) === []
+            && array_diff(array_keys($context), ['analysis_id', 'unit_id', 'error_code', 'validation_stage', 'usage_record_id', 'evidence_reason', 'evidence_location']) === []
         ))->once();
         $this->postJson('/api/ai/work-report-analyses/'.$id.'/retry')->assertAccepted()->assertJsonPath('data.status', 'completed');
         $this->assertSame($before, $successful->first()->refresh()->result);
@@ -812,5 +814,93 @@ class WorkReportAnalysisTest extends TestCase
         $this->getJson('/api/ai/work-report-analyses/'.$id)->assertOk()->assertJsonPath('data.errors.0.code', 'AI_NOT_CONFIGURED');
         $this->assertDatabaseCount('ai_usage_records', 0);
         Http::assertNothingSent();
+    }
+
+    public static function summaryPeriods(): array
+    {
+        return ['day' => [1], 'week' => [7], 'month' => [30]];
+    }
+
+    #[DataProvider('summaryPeriods')]
+    public function test_summary_batches_and_consolidation_send_stage_constraints_without_changing_employee_contract(int $days): void
+    {
+        $owner = $this->member('OWNER');
+        foreach (range(1, 3) as $index) {
+            $this->report($this->member('OFFICE_STAFF'), content: 'Cần hỗ trợ duyệt kịch bản '.$index);
+        }
+        config(['work_report_ai.driver' => 'openai', 'work_report_ai.gateway.api_key' => 'test-only-fake-key',
+            'work_report_ai.gateway.monthly_budget_usd' => 5, 'work_report_ai.gateway.input_usd_per_million_tokens' => 0.2,
+            'work_report_ai.gateway.output_usd_per_million_tokens' => 0.8]);
+        $stages = [];
+        Http::fake(['api.openai.com/v1/responses' => function ($request) use (&$stages) {
+            $input = json_decode($request['input'][0]['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+            $stages[] = $input['summary_stage'] ?? $input['analysis_stage'];
+            $schema = $request['text']['format']['schema'];
+            if ($input['analysis_stage'] === 'employee_review') {
+                $this->assertSame(WorkReportAnalysisOutput::schema(), $schema);
+                $this->assertSame(WorkReportAnalysisOutput::instructions(), $request['instructions']);
+            } else {
+                $this->assertSame(WorkReportSummaryContract::schema(), $schema);
+                foreach (['work_groups', 'quantity_observations'] as $field) {
+                    $this->assertSame(0, $schema['properties'][$field]['maxItems']);
+                }
+                foreach (WorkReportAnalysisOutput::SECTIONS as $section) {
+                    $this->assertSame(12, $schema['properties'][$section]['maxItems']);
+                    $this->assertSame(1, $schema['properties'][$section]['items']['properties']['evidence']['minItems']);
+                    $this->assertSame(12, $schema['properties'][$section]['items']['properties']['evidence']['maxItems']);
+                }
+                $this->assertSame('\\S', $schema['properties']['recommendations']['items']['properties']['action']['pattern']);
+                $this->assertStringContainsString(WorkReportSummaryContract::instructions(), $request['instructions']);
+            }
+            $result = WorkReportEvidence::references(WorkReportAnalysisOutput::fake($input), $input);
+
+            return Http::response(['status' => 'completed', 'usage' => ['input_tokens' => 100, 'output_tokens' => 100],
+                'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]]]]]);
+        }]);
+        $id = $this->createRun($owner, $days);
+        $this->getJson('/api/ai/work-report-analyses/'.$id)->assertOk()->assertJsonPath('data.status', 'completed');
+        $this->assertSame(['employee_review', 'employee_review', 'employee_review', 'company_summary', 'company_summary', 'consolidation'], $stages);
+        Http::assertSentCount(6);
+        $this->assertSame($id, $this->createRun($owner, $days));
+        Http::assertSentCount(6); // Opening an identical result must never add paid calls.
+    }
+
+    public function test_schema_rejection_keeps_paid_usage_and_completed_employees_without_automatic_retry_or_payload_logging(): void
+    {
+        Log::spy();
+        $owner = $this->member('OWNER');
+        $this->report($this->member('OFFICE_STAFF'), content: 'Private source for schema diagnostics');
+        config(['work_report_ai.driver' => 'openai', 'work_report_ai.gateway.api_key' => 'test-only-fake-key',
+            'work_report_ai.gateway.monthly_budget_usd' => 5, 'work_report_ai.gateway.input_usd_per_million_tokens' => 0.2,
+            'work_report_ai.gateway.output_usd_per_million_tokens' => 0.8]);
+        Http::fake(['api.openai.com/v1/responses' => function ($request) {
+            $input = json_decode($request['input'][0]['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+            $result = WorkReportAnalysisOutput::fake($input);
+            if ($input['analysis_stage'] === 'company_summary') {
+                $ref = $input['parts'][0]['work_groups'][0]['evidence'][0];
+                $result['overview'] = array_fill(0, 13, ['text' => 'Private source for schema diagnostics', 'evidence' => [$ref]]);
+            }
+            $result = WorkReportEvidence::references($result, $input);
+
+            return Http::response(['status' => 'completed', 'usage' => ['input_tokens' => 100, 'output_tokens' => 100],
+                'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]]]]]);
+        }]);
+        $id = $this->createRun($owner);
+        $run = WorkReportAnalysis::findOrFail($id);
+        $this->assertSame('partial', $run->status);
+        $this->assertSame(1, $run->units()->where('unit_key', 'like', 'employee:%')->where('status', 'completed')->count());
+        $unit = $run->units()->where('unit_key', 'summary')->firstOrFail();
+        $this->assertSame('AI_INVALID_SCHEMA', $unit->error_code);
+        $this->assertSame(1, $unit->attempts);
+        $usage = AiUsageRecord::where('status', 'rejected')->sole();
+        $this->assertSame('AI_INVALID_SCHEMA', $usage->error_code);
+        $this->assertGreaterThan(0, $usage->estimated_cost_microusd);
+        $this->assertNull($usage->response_payload);
+        Log::shouldHaveReceived('warning')->with('Work report AI unit failed', \Mockery::on(fn ($context) => $context['analysis_id'] === $id && $context['validation_stage'] === 'validate_output'
+            && $context['output_reason'] === 'expected_list_max_12' && $context['output_location'] === 'overview'
+            && $context['usage_record_id'] === $usage->id && ! str_contains(json_encode($context), 'Private source')))->once();
+        $this->getJson('/api/ai/work-report-analyses/'.$id)->assertOk()->assertJsonPath('data.status', 'partial');
+        $this->assertSame($id, $this->createRun($owner));
+        Http::assertSentCount(2);
     }
 }
