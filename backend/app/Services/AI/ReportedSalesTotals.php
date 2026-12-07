@@ -76,7 +76,7 @@ final class ReportedSalesTotals
             $unscoped = array_filter($rows, fn ($r) => $r['kind'] === 'unscoped');
             $entries = array_filter($rows, fn ($r) => $r['kind'] === 'entry');
             $entrySum = 0;
-            $entrySources = [];
+            $entrySources = $retailSources = [];
             $ambiguous = count($unscoped) > 1;
             foreach ($entries as $row) {
                 $key = $row['report_id'].':'.$row['item_id'];
@@ -84,6 +84,13 @@ final class ReportedSalesTotals
                     $ambiguous = true;
                 }
                 $entrySources[$key] = true;
+                $signature = $row['retail_signature'] ?? null;
+                if ($signature !== null) {
+                    if (isset($retailSources[$signature])) {
+                        $ambiguous = true;
+                    }
+                    $retailSources[$signature] = true;
+                }
                 if ($entrySum > ReportedSalesNumber::LIMIT - $row['value']) {
                     $ambiguous = true;
                     break;
