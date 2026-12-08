@@ -2,6 +2,8 @@
 
 ## Phạm vi
 
+Thư báo cáo tuần cá nhân tự động chỉ được gửi trong tuần ngay sau kỳ báo cáo, theo lịch Chủ nhật–Thứ bảy của KPS và múi giờ Việt Nam. Ví dụ kỳ 15–21/11/2026 hết hạn gửi lúc 00:00 ngày 29/11. Qua hạn sẽ bỏ qua người còn chờ phân tích và hủy thư còn xếp hàng; không tự gửi bù sang tuần thứ ba. Outbox chung và Gmail đều kiểm tra lại, kể cả sau refresh token. Giữ nguyên lịch sử thư đã gửi hoặc chưa rõ kết quả; thư xác nhận đăng ký email vẫn dùng thời hạn riêng hiện có.
+
 Mỗi nhân viên nhận bản rút gọn của chính mình từ kết quả phân tích tuần toàn công ty đã lưu. Không gọi AI thêm, không gửi kết quả của người khác và không đổi cấu trúc phân tích hiện tại. Link trong thư mở **Báo cáo tuần của tôi** và yêu cầu đăng nhập.
 
 Nhân viên đăng ký tại **Tài khoản → Nhận báo cáo tuần qua email**. Địa chỉ phải đúng định dạng, không phải email cấp tạm như `@kps.local` hoặc miền dành cho thử nghiệm. Đây là kiểm tra điều kiện ban đầu; chỉ liên kết xác nhận mới chứng minh người dùng truy cập được hộp thư. Không giới hạn nhà cung cấp Gmail.

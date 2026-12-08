@@ -119,7 +119,15 @@ class MailOutbox
         }
         $message = DB::transaction(function () use ($id): ?MailMessage {
             $message = MailMessage::query()->whereKey($id)->lockForUpdate()->first();
-            if ($message === null || $message->status !== 'queued' || $message->available_at->isFuture()) {
+            if ($message === null || $message->status !== 'queued') {
+                return null;
+            }
+            if (ReportMailWindow::expiredMessage($message)) {
+                $message->fill(['status' => 'cancelled', 'error_code' => ReportMailWindow::EXPIRED])->save();
+
+                return null;
+            }
+            if ($message->available_at->isFuture()) {
                 return null;
             }
             $message->fill(['status' => 'sending', 'started_at' => now(), 'attempts' => $message->attempts + 1])->save();
@@ -165,7 +173,12 @@ class MailOutbox
             $transport = $this->transports->resolve($message->provider);
             $receipt = $transport->send($connection, new OutboundMail($message->id, $connection->email, $payload['from_name'] ?? $this->configuration->fromName(), $payload['to'], $payload['subject'], $payload['text'],
                 ($payload['layout'] ?? null) === MailPresentation::LAYOUT ? MailPresentation::render($payload['text']) : null,
-                in_array($message->kind, [DailyReportReminders::KIND, DailyReportReminderTests::KIND], true) ? fn () => app(DailyReportReminderGuard::class)->authorize($message) : null));
+                function () use ($message): void {
+                    if (in_array($message->kind, [DailyReportReminders::KIND, DailyReportReminderTests::KIND], true)) {
+                        app(DailyReportReminderGuard::class)->authorize($message);
+                    }
+                    ReportMailWindow::authorizeMessage($message);
+                }));
             $message->fill(['status' => 'accepted', 'provider_message_id' => $receipt, 'accepted_at' => now(), 'error_code' => null])->save();
         } catch (MailDeliveryException $e) {
             $retry = $e->outcome === 'retry' && $message->attempts < 3;

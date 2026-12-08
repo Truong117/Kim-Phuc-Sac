@@ -13,6 +13,16 @@
 - AI lỗi/thiếu phần: không tự gọi retry hay regenerate. Giữ phần đã thành công, chưa gửi thư hoàn tất; người vận hành xử lý trên giao diện hiện tại. Một bản mới do người vận hành tạo, hoàn tất và khớp nguồn/cấu hình có thể được cycle tiếp nhận.
 - Thư đã được provider tiếp nhận không được gửi lại. Timeout/5xx hoặc tiến trình gửi bị gián đoạn chuyển `unknown`, yêu cầu kiểm tra thủ công. Chỉ các lỗi được transport xác định có thể thử lại (ví dụ 429) dùng chính outbox cũ, tối đa 3 lần. `accepted` là Gmail tiếp nhận, chưa phải xác nhận thư vào inbox/đã đọc.
 
+## Giới hạn gửi bù theo lịch Việt Nam
+
+- Báo cáo ngày chỉ được gửi tự động trong ngày kế tiếp ngày báo cáo. Ví dụ báo cáo 07/12 gửi ngày 08/12; từ 00:00 ngày 09/12 thì bỏ qua.
+- Kỳ tuần của KPS là Chủ nhật–Thứ bảy. Báo cáo tuần chỉ được gửi trong tuần kế tiếp. Ví dụ kỳ 15–21/11/2026 được gửi trong 22–28/11; từ 00:00 ngày 29/11 thì bỏ qua.
+- Vẫn giữ lịch gửi dự kiến 08:00 hôm sau. Hạn cuối tính từ kỳ báo cáo, không tính từ lúc tạo lại phân tích, tạo mail, retry, restart hay reconnect Gmail.
+- Chu kỳ còn chờ gửi khi hết hạn ghi `mail_status=expired`; thư còn `queued` chuyển `cancelled` với `REPORT_AUTOMATION_MAIL_EXPIRED`. Giữ nguyên thư đã gửi, kết quả `unknown`, nội dung và lịch sử. Không tự gửi lại các trạng thái này.
+- Kiểm tra khi chuẩn bị mail, khi xử lý outbox chung và ngay trước Gmail send POST sau khi refresh token. Server thức muộn hoặc token refresh vượt nửa đêm không được bắt đầu gửi mail quá hạn.
+- Quy tắc áp dụng cho thư tự động. Người quản lý vẫn có thể chủ động chọn báo cáo lịch sử trong luồng soạn/xem trước/xác nhận gửi thủ công. Luồng AI nội bộ và báo cáo bù giữ cơ chế hiện có; hết hạn mail không xóa hoặc làm mất bản tổng hợp đã lưu.
+- Không cần migration hoặc biến môi trường mới. Deploy bản vá sẽ áp dụng cho cả thư tự động đã xếp hàng trước đó.
+
 ## Migration và cấu hình
 
 Tính năng mặc định tắt. Không chạy migration, gọi AI hay gửi mail lúc boot. Cần migration bổ sung **M37**:

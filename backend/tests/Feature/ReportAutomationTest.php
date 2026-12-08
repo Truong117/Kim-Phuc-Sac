@@ -11,15 +11,18 @@ use App\Models\ReportAutomationDelivery;
 use App\Models\User;
 use App\Models\WorkReportAnalysis;
 use App\Services\AI\ReportAutomation;
+use App\Services\AI\ReportAutomationSchedule;
 use App\Services\AI\WorkReportAnalysisService;
 use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailOutbox;
 use App\Services\Mail\MailPresentation;
+use App\Services\Mail\ReportMailWindow;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\AuthorizationFixtures;
 use Tests\TestCase;
 
@@ -107,6 +110,147 @@ class ReportAutomationTest extends TestCase
         $this->tick();
         $this->due();
         $this->tick();
+    }
+
+    public function test_production_style_old_weekly_cycle_cannot_deliver_even_after_a_completed_analysis_exists(): void
+    {
+        $this->at('2026-11-21 23:30:00');
+        $this->report('2026-11-20');
+        $run = app(WorkReportAnalysisService::class)->request($this->admin, '2026-11-21', 7, null)->refresh();
+        $this->assertSame('completed', $run->status);
+        $this->at('2026-12-07 17:23:00');
+        config(['report_automation.start_date' => '2026-12-07', 'report_automation.max_cycles_per_tick' => 1]);
+        $times = app(ReportAutomationSchedule::class)->forDate('2026-11-21', 'weekly');
+        $cycle = ReportAutomationCycle::create(['organization_id' => $this->admin->defaultOrganizationMembership->organization_id,
+            'actor_user_id' => $this->admin->id, 'kind' => 'weekly', 'end_date' => '2026-11-21',
+            ...$times, 'next_check_at' => $times['due_at']]);
+        $this->tick();
+        $this->assertSame('expired', $cycle->fresh()->mail_status);
+        $this->assertSame(ReportMailWindow::EXPIRED, $cycle->fresh()->error_code);
+        $this->assertNotNull($cycle->fresh()->finalized_at);
+        $this->assertNotNull($cycle->fresh()->analysis_id);
+        $this->assertNull($cycle->fresh()->mail_analysis_id);
+        $this->assertDatabaseCount('mail_messages', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_expired_mail_does_not_stop_internal_updates_while_makeup_period_is_still_open(): void
+    {
+        $report = $this->report();
+        MailConnection::query()->update(['status' => 'disconnected']);
+        $this->completeAndSend();
+        $cycle = ReportAutomationCycle::where('end_date', '2026-11-03')->firstOrFail();
+        $oldAnalysis = $cycle->analysis_id;
+        $this->at('2026-11-05 00:00:00');
+        $this->assertTrue($cycle->source_closes_at->isFuture());
+        DB::table('daily_report_items')->where('daily_report_id', $report)->update(['result' => 'Đã dựng 5 video']);
+        MailConnection::query()->update(['status' => 'connected']);
+        $this->due();
+        $this->tick();
+        $this->assertSame('expired', $cycle->fresh()->mail_status);
+        $this->assertNull($cycle->fresh()->finalized_at);
+        $this->assertNotSame($oldAnalysis, $cycle->fresh()->analysis_id);
+        $this->assertDatabaseCount('mail_messages', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_general_outbox_cancels_an_expired_automatic_message_without_a_provider_attempt(): void
+    {
+        $this->report();
+        $this->completeAndSend();
+        $message = MailMessage::firstOrFail();
+        $message->update(['status' => 'queued', 'attempts' => 0, 'accepted_at' => null, 'provider_message_id' => null]);
+        $this->at('2026-11-05 00:00:00');
+        Http::fake();
+        $this->artisan('kps-mail:process')->assertSuccessful();
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame(ReportMailWindow::EXPIRED, $message->fresh()->error_code);
+        $this->assertSame(0, $message->fresh()->attempts);
+        Http::assertNothingSent();
+    }
+
+    public function test_last_second_before_daily_expiry_can_still_send(): void
+    {
+        $this->report();
+        $this->completeAndSend();
+        $message = MailMessage::firstOrFail();
+        $message->update(['status' => 'queued', 'attempts' => 0, 'accepted_at' => null, 'provider_message_id' => null]);
+        $this->at('2026-11-04 23:59:59');
+        Http::fake(['https://gmail.googleapis.com/*' => Http::response(['id' => 'last-second'])]);
+        app(MailOutbox::class)->process($message->id);
+        $this->assertSame('accepted', $message->fresh()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_token_refresh_crossing_daily_midnight_cannot_start_a_gmail_send(): void
+    {
+        $this->report();
+        $this->completeAndSend();
+        $message = MailMessage::firstOrFail();
+        $message->update(['status' => 'queued', 'attempts' => 0, 'accepted_at' => null, 'provider_message_id' => null]);
+        $this->at('2026-11-04 23:59:59');
+        MailConnection::query()->update(['expires_at' => now()->subMinute()]);
+        Http::fake(['https://oauth2.googleapis.com/token' => function () {
+            $this->at('2026-11-05 00:00:00');
+
+            return Http::response(['access_token' => 'refreshed-test-token', 'expires_in' => 3600, 'token_type' => 'Bearer']);
+        }]);
+        app(MailOutbox::class)->process($message->id);
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame(ReportMailWindow::EXPIRED, $message->fresh()->error_code);
+        Http::assertSentCount(1); // OAuth refresh only, no send POST.
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/messages/send'));
+    }
+
+    public function test_expiration_preserves_accepted_and_unknown_results_and_does_not_reissue_them(): void
+    {
+        $this->report();
+        $this->completeAndSend();
+        $message = MailMessage::firstOrFail();
+        $message->update(['status' => 'unknown', 'error_code' => 'PROVIDER_RESULT_UNKNOWN']);
+        ReportAutomationDelivery::where('mail_message_id', $message->id)->update(['status' => 'unknown']);
+        $cycle = ReportAutomationCycle::firstOrFail();
+        $cycle->update(['mail_status' => 'attention']);
+        $this->at('2026-11-05 00:00:00');
+        Http::fake();
+        ReportMailWindow::expireCompany($cycle);
+        app(MailOutbox::class)->process($message->id);
+        $this->assertSame('unknown', $message->fresh()->status);
+        $this->assertSame(1, MailMessage::where('status', 'accepted')->count());
+        $this->assertSame('attention', $cycle->fresh()->mail_status);
+        $this->assertDatabaseCount('mail_messages', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_expired_queued_rows_are_cancelled_even_if_the_next_attempt_is_scheduled_in_the_future(): void
+    {
+        $this->report();
+        $this->completeAndSend();
+        $message = MailMessage::firstOrFail();
+        $message->update(['status' => 'queued', 'attempts' => 0, 'accepted_at' => null, 'provider_message_id' => null,
+            'available_at' => now()->addMonth()]);
+        ReportAutomationDelivery::where('mail_message_id', $message->id)->update(['status' => 'queued']);
+        $this->at('2026-11-05 00:00:00');
+        Http::fake();
+        $this->due();
+        $this->tick();
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame('cancelled', ReportAutomationDelivery::where('mail_message_id', $message->id)->value('status'));
+        $this->assertSame(0, $message->fresh()->attempts);
+        Http::assertNothingSent();
+    }
+
+    public function test_manual_historical_report_mail_is_not_mistaken_for_an_automatic_delivery(): void
+    {
+        $this->at('2026-12-07 17:23:00');
+        MailConnection::query()->update(['expires_at' => now()->addDay()]);
+        $messages = app(MailOutbox::class)->queueMessages($this->admin,
+            [['recipient_user_id' => $this->assistant->id, 'request_key' => (string) Str::uuid()]],
+            '[KPS] Báo cáo tuần 15/11/2026 – 21/11/2026', 'Nội dung được người gửi chọn thủ công.');
+        Http::fake(['https://gmail.googleapis.com/*' => Http::response(['id' => 'manual-report'])]);
+        app(MailOutbox::class)->process($messages[0]->id);
+        $this->assertSame('accepted', $messages[0]->fresh()->status);
+        Http::assertSentCount(1);
     }
 
     public function test_cutoff_generation_and_next_day_mail_are_separate_and_idempotent(): void
