@@ -15,6 +15,31 @@ export interface MailHistoryEntry {
   error_code: string | null;
   created_at: string;
   accepted_at: string | null;
+  audit?: {
+    source: "automatic" | "manual" | "requested" | "unknown";
+    source_detail:
+      | "company_report"
+      | "personal_weekly_report"
+      | "report_reminder"
+      | "reminder_test"
+      | "ai_cost_alert"
+      | "verification"
+      | "connection_test"
+      | "compose"
+      | "unknown";
+    created_by_name: string | null;
+    recipient_name: string | null;
+    period: {
+      kind: "daily" | "weekly";
+      start_date: string;
+      end_date: string;
+    } | null;
+    scheduled_at: string | null;
+    expires_at: string | null;
+    started_at: string | null;
+    updated_at: string;
+    attempts: number;
+  };
 }
 export interface MailStatus {
   data: {
