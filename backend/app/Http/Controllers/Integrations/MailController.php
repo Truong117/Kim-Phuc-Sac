@@ -11,6 +11,7 @@ use App\Services\Mail\DailyReportReminderTests;
 use App\Services\Mail\MailAccess;
 use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailConnectionService;
+use App\Services\Mail\MailHistoryAudit;
 use App\Services\Mail\MailOutbox;
 use App\Services\Mail\MailPresentation;
 use App\Services\Mail\ReportEmailPolicy;
@@ -40,7 +41,9 @@ class MailController extends Controller
         if ($connectionStatus === 'connected' && (! $configured || ! hash_equals($this->configuration->fingerprint(), (string) $connection->configuration_hash))) {
             $connectionStatus = 'reconnect_required';
         }
-        $history = $schema ? MailMessage::query()->where('organization_id', $member->organization_id)->latest()->limit(20)->get()->map(fn ($message) => $this->messagePayload($message)) : [];
+        $messages = $schema ? MailMessage::query()->where('organization_id', $member->organization_id)->latest()->orderByDesc('id')->limit(20)->get() : collect();
+        $audit = app(MailHistoryAudit::class)->forMessages($messages, (int) $member->organization_id);
+        $history = $messages->map(fn ($message) => [...$this->messagePayload($message), 'audit' => $audit[$message->id]]);
 
         return response()->json(['data' => [
             'enabled' => $enabled, 'configured' => $configured, 'schema_ready' => $schema,
@@ -49,7 +52,7 @@ class MailController extends Controller
             'email' => $connection?->email, 'connected_at' => $connection?->connected_at?->toIso8601String(),
             'from_name' => $this->configuration->fromName(),
             'history' => $history,
-        ], 'actions' => ['can_configure' => $this->access->membership($request->user(), true) !== null]]);
+        ], 'actions' => ['can_configure' => $this->access->membership($request->user(), true) !== null]])->header('Cache-Control', 'no-store');
     }
 
     public function recipients(Request $request): JsonResponse
