@@ -26,6 +26,7 @@ export default defineConfig({
     "social-metrics-ui.spec.ts",
     "mail-foundation-ui.spec.ts",
     "mail-compose-ui.spec.ts",
+    "mail-history-ui.spec.ts",
     "reminder-mail-test-ui.spec.ts",
   ],
   workers: 1,
