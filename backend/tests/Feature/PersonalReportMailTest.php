@@ -16,6 +16,7 @@ use App\Services\Mail\MailOutbox;
 use App\Services\Mail\PersonalWeeklyMail;
 use App\Services\Mail\ReportEmailPolicy;
 use App\Services\Mail\ReportMailPreferences;
+use App\Services\Mail\ReportMailWindow;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -189,6 +190,75 @@ class PersonalReportMailTest extends TestCase
         $this->patchJson('/api/account/report-mail', ['weekly_enabled' => false])->assertOk()->assertJsonPath('data.eligibility', 'opted_out');
         $this->assertSame('alice.report@gmail.com', $this->alice->fresh()->email);
         $this->patchJson('/api/account/report-mail', ['weekly_enabled' => true])->assertOk()->assertJsonPath('data.eligibility', 'ready');
+    }
+
+    public function test_weekly_mail_can_send_until_the_last_second_of_the_following_reporting_week(): void
+    {
+        $this->subscribe($this->alice);
+        $this->weekly();
+        config(['report_automation.personal_weekly_mail_enabled' => true]);
+        $this->at('2026-11-21 23:59:59');
+        $this->tick();
+        $this->assertSame('accepted', MailMessage::where('recipient_user_id', $this->alice->id)->firstOrFail()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_third_week_skips_personal_allocation_without_deleting_saved_analysis_or_generating_ai(): void
+    {
+        $this->subscribe($this->alice);
+        $run = $this->weekly();
+        $before = $run->toJson();
+        config(['report_automation.personal_weekly_mail_enabled' => true]);
+        $this->at('2026-11-22 00:00:00');
+        $this->tick();
+        $this->assertNotNull(ReportAutomationCycle::firstOrFail()->personal_mail_finished_at);
+        $this->assertDatabaseCount('mail_messages', 0);
+        $this->assertDatabaseCount('personal_weekly_mail_deliveries', 0);
+        $this->assertSame($before, $run->fresh()->toJson());
+        $this->tick();
+        Http::assertNothingSent();
+    }
+
+    public function test_old_queued_personal_mail_is_cancelled_by_the_general_outbox_without_retrying_gmail(): void
+    {
+        $message = $this->pendingWeekly();
+        $attempts = $message->attempts;
+        $this->at('2026-11-22 00:00:00');
+        Http::fake();
+        app(MailOutbox::class)->process($message->id);
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame(ReportMailWindow::EXPIRED, $message->fresh()->error_code);
+        $this->assertSame($attempts, $message->fresh()->attempts);
+        Http::assertNothingSent();
+    }
+
+    public function test_personal_tick_expires_queued_delivery_and_closes_the_old_cycle(): void
+    {
+        $message = $this->pendingWeekly();
+        $this->at('2026-11-22 00:00:00');
+        Http::fake();
+        $this->tick();
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame('cancelled', PersonalWeeklyMailDelivery::where('mail_message_id', $message->id)->value('status'));
+        $this->assertNotNull(ReportAutomationCycle::firstOrFail()->personal_mail_finished_at);
+        Http::assertNothingSent();
+    }
+
+    public function test_personal_token_refresh_crossing_into_the_third_week_cannot_send(): void
+    {
+        $message = $this->pendingWeekly();
+        $this->at('2026-11-21 23:59:59');
+        MailConnection::query()->update(['expires_at' => now()->subMinute()]);
+        Http::fake(['https://oauth2.googleapis.com/token' => function () {
+            $this->at('2026-11-22 00:00:00');
+
+            return Http::response(['access_token' => 'refreshed-personal-test', 'expires_in' => 3600, 'token_type' => 'Bearer']);
+        }]);
+        app(MailOutbox::class)->process($message->id);
+        $this->assertSame('cancelled', $message->fresh()->status);
+        $this->assertSame(ReportMailWindow::EXPIRED, $message->fresh()->error_code);
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/messages/send'));
     }
 
     public function test_sunday_delivery_reuses_only_own_completed_results_and_never_generates_ai_or_duplicate_mail(): void

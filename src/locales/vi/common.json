@@ -3443,7 +3443,8 @@
       "PERSONAL_MAIL_ANALYSIS_NOT_READY": "Phần phân tích cá nhân chưa hoàn tất hoặc nguồn đang cập nhật.",
       "PERSONAL_MAIL_NOT_READY": "Kiểm tra cấu hình và kết nối gửi mail.",
       "PERSONAL_MAIL_ACCESS_REVOKED": "Tài khoản không còn đủ quyền nhận báo cáo.",
-      "PERSONAL_REPORT_MAIL_ACCESS_CHANGED": "Email, đăng ký nhận thư, quyền hoặc kết quả phân tích đã thay đổi trước lúc gửi."
+      "PERSONAL_REPORT_MAIL_ACCESS_CHANGED": "Email, đăng ký nhận thư, quyền hoặc kết quả phân tích đã thay đổi trước lúc gửi.",
+      "REPORT_AUTOMATION_MAIL_EXPIRED": "Đã bỏ qua vì đã hết ngày hoặc tuần được phép gửi báo cáo tự động."
     },
     "verification": {
       "accepted": "Thư xác nhận đã gửi qua Gmail; chưa đồng nghĩa bạn đã xác nhận địa chỉ.",

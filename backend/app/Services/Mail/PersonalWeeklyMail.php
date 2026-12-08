@@ -56,6 +56,11 @@ final class PersonalWeeklyMail
                     return;
                 }
                 $locked->update(['personal_mail_next_check_at' => now()->addMinutes(5)]);
+                if (ReportMailWindow::expired($locked)) {
+                    ReportMailWindow::expirePersonal($locked);
+
+                    return;
+                }
                 $members = OrganizationMembership::query()->where('organization_id', $organization)->where('is_default', true)->where('is_active', true)
                     ->with('user')->orderBy('user_id')->get();
                 // Allocate durable rows first; each later tick handles only a bounded slice.
@@ -83,6 +88,11 @@ final class PersonalWeeklyMail
 
     private function prepare(User $actor, ReportAutomationCycle $cycle, PersonalWeeklyMailDelivery $delivery): void
     {
+        if (ReportMailWindow::expired($cycle)) {
+            $delivery->update(['status' => 'skipped', 'error_code' => ReportMailWindow::EXPIRED]);
+
+            return;
+        }
         $preferences = app(ReportMailPreferences::class);
         try {
             $user = User::query()->findOrFail($delivery->user_id);
