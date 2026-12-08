@@ -247,31 +247,61 @@ test("pagination remains bounded, does not fetch or send, and clamps after a ref
   ).toEqual([]);
 });
 
-test("history stays within a scrollable box on mobile and supports dark mode", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await setup(page);
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  const history = page.getByRole("region", {
-    name: "Danh sách lịch sử gửi mail",
-  });
-  await history.scrollIntoViewIfNeeded();
-  await expect(history).toBeVisible();
-  const bounds = await history.evaluate((element) => ({
-    height: element.clientHeight,
-    overflow: getComputedStyle(element).overflowY,
-    scroll: element.scrollHeight,
-  }));
-  expect(bounds).toMatchObject({ height: 512, overflow: "auto" });
-  expect(bounds.scroll).toBeGreaterThan(bounds.height);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/mail-history-mobile.png",
-    fullPage: false,
-  });
+test.describe("mobile history and sent explanation", () => {
+  test.use({ hasTouch: true });
+  for (const width of [320, 390]) {
+    for (const dark of [false, true]) {
+      test(`${width}px ${dark ? "dark" : "light"}: history scrolls inside its box and the explanation remains fully visible`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await setup(page);
+        await page.evaluate(
+          (enabled) =>
+            document.documentElement.classList.toggle("dark", enabled),
+          dark,
+        );
+        const history = page.getByRole("region", {
+          name: "Danh sách lịch sử gửi mail",
+        });
+        await history.scrollIntoViewIfNeeded();
+        await expect(history).toBeVisible();
+        const bounds = await history.evaluate((element) => ({
+          height: element.clientHeight,
+          overflow: getComputedStyle(element).overflowY,
+          scroll: element.scrollHeight,
+          width: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+        }));
+        expect(bounds).toMatchObject({ height: 512, overflow: "auto" });
+        expect(bounds.scroll).toBeGreaterThan(bounds.height);
+        await history
+          .getByRole("button", { name: "Thông tin trạng thái gửi" })
+          .first()
+          .tap();
+        const tooltip = history.getByRole("tooltip");
+        await expect(tooltip).toBeVisible();
+        const box = (await history.boundingBox())!;
+        const tooltipBox = (await tooltip.boundingBox())!;
+        expect(tooltipBox.x).toBeGreaterThanOrEqual(box.x);
+        expect(tooltipBox.x + tooltipBox.width).toBeLessThanOrEqual(
+          box.x + box.width,
+        );
+        expect(
+          await history.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        ).toBe(true);
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        await page.screenshot({
+          path: `test-results/mail-history-mobile-${width}-${dark ? "dark" : "light"}.png`,
+          fullPage: false,
+        });
+      });
+    }
+  }
 });

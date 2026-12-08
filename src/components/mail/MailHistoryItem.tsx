@@ -76,7 +76,9 @@ export default function MailHistoryItem({
             </div>
           ) : null}
         </div>
-        <MailMessageStatus status={entry.status} />
+        <div className="self-end sm:self-auto">
+          <MailMessageStatus status={entry.status} />
+        </div>
       </div>
       {audit ? (
         <dl className="grid gap-x-6 gap-y-2 text-xs text-gray-700 sm:grid-cols-2 dark:text-gray-300">
