@@ -13,6 +13,7 @@ use App\Services\Mail\MailAccess;
 use App\Services\Mail\MailOutbox;
 use App\Services\Mail\PersonalWeeklyMail;
 use App\Services\Mail\ReportAutomationMail;
+use App\Services\Mail\ReportMailWindow;
 use App\Services\ReportClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -121,6 +122,9 @@ class ReportAutomation
 
     private function reconcile(User $actor, ReportAutomationCycle $cycle): void
     {
+        if (config('report_automation.mail_enabled') && ReportMailWindow::expired($cycle)) {
+            ReportMailWindow::expireCompany($cycle);
+        }
         $end = $cycle->end_date->toDateString();
         $days = $cycle->kind === 'weekly' ? 7 : 1;
         // Keep the existing daily normalization flow available in the daily tab,
@@ -166,14 +170,21 @@ class ReportAutomation
         if (config('report_automation.mail_enabled') && $cycle->mail_due_at->lessThanOrEqualTo(now())) {
             $this->queueMail($actor, $cycle, $run);
         }
-        // Continue looking for makeup reports after sending, without resending mail.
-        if ($cycle->mail_frozen_at !== null && $cycle->source_closes_at->isPast() && in_array($cycle->mail_status, ['accepted', 'attention'], true)) {
+        // Continue internal makeup updates after sending or mail expiry.
+        if ($cycle->source_closes_at->lessThanOrEqualTo(now())
+            && ($cycle->mail_status === 'expired'
+                || ($cycle->mail_frozen_at !== null && in_array($cycle->mail_status, ['accepted', 'attention'], true)))) {
             $cycle->update(['finalized_at' => now()]);
         }
     }
 
     private function queueMail(User $actor, ReportAutomationCycle $cycle, WorkReportAnalysis $run): void
     {
+        if (ReportMailWindow::expired($cycle)) {
+            ReportMailWindow::expireCompany($cycle);
+
+            return;
+        }
         if ($cycle->mail_frozen_at === null) {
             $ids = array_values(array_unique(config('report_automation.recipient_user_ids', [])));
             if ($ids === []) {
