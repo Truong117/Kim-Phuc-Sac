@@ -15,6 +15,7 @@ use App\Http\Controllers\Integrations\FacebookAnalyticsController;
 use App\Http\Controllers\Integrations\FacebookMonthlyReportController;
 use App\Http\Controllers\Integrations\IntegrationController;
 use App\Http\Controllers\Integrations\MailController;
+use App\Http\Controllers\Integrations\ReportAutomationMonitorController;
 use App\Http\Controllers\Integrations\SocialMetricsController;
 use App\Http\Controllers\NavigationController;
 use App\Http\Controllers\NotificationController;
@@ -71,6 +72,8 @@ Route::get('/integrations/mail/google/callback', [MailController::class, 'callba
 Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () {
     Route::prefix('integrations/mail')->group(function (): void {
         Route::get('/capabilities', [MailController::class, 'capabilities']);
+        Route::get('/automation', [ReportAutomationMonitorController::class, 'index'])->middleware('throttle:30,1,report-automation-monitor');
+        Route::get('/automation/{id}/recipients', [ReportAutomationMonitorController::class, 'recipients'])->whereNumber('id')->middleware('throttle:60,1,report-automation-monitor-recipients');
         Route::get('/', [MailController::class, 'show']);
         Route::get('/recipients', [MailController::class, 'recipients']);
         Route::get('/reminder-tests/preview', [MailController::class, 'reminderTestPreview'])->middleware('throttle:30,1,reminder-test-preview');
