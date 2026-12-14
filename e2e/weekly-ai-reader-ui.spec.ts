@@ -103,6 +103,7 @@ function sampleRun(
     quantityReview?: boolean;
     unknown?: boolean;
     regeneration?: boolean;
+    recovery?: boolean;
   } = {},
 ): WorkReportAnalysis {
   const employees = [employee(7, "Nhân viên A"), employee(8, "Nhân viên B")];
@@ -235,6 +236,9 @@ function sampleRun(
         : options.partial
           ? [{ unit_key: "employee:8:1", code: "AI_INVALID_EVIDENCE" }]
           : [],
+    interrupted_units: options.recovery
+      ? [{ id: 90, employee_id: 8, unit_key: "employee:8:1" }]
+      : [],
     can_retry:
       Boolean(options.partial) && !options.truncated && !options.unknown,
     can_regenerate: Boolean(options.regeneration),
@@ -257,6 +261,7 @@ async function setup(
     quantityReview?: boolean;
     unknown?: boolean;
     regeneration?: boolean;
+    recovery?: boolean;
   } = {},
 ) {
   let run = sampleRun(options);
@@ -280,9 +285,13 @@ async function setup(
           partial: false,
           truncated: false,
           changed: false,
+          ...(path.endsWith("/retry-interrupted")
+            ? { recovery: false, unknown: false }
+            : {}),
         }),
         id: options.changed ? 42 : 41,
         reused_employee_units: options.changed ? 1 : 0,
+        summary_needs_refresh: path.endsWith("/retry-interrupted"),
       };
       return route.fulfill({
         status: 202,
@@ -843,12 +852,9 @@ test("regenerating identical content reopens the completed result with a clear f
     .click();
   await expect(modal).toBeHidden();
   await expect(
-    page
-      .getByRole("status")
-      .filter({
-        hasText:
-          "Đã mở bản phân tích cùng nội dung; không tạo thêm lượt gọi AI.",
-      }),
+    page.getByRole("status").filter({
+      hasText: "Đã mở bản phân tích cùng nội dung; không tạo thêm lượt gọi AI.",
+    }),
   ).toBeVisible();
   await expect(page).toHaveURL(/analysis=41/);
   expect(posts.map((post) => post.path)).toEqual([root + "/41/regenerate"]);
@@ -878,3 +884,50 @@ for (const days of [1, 7, 30] as const) {
     expect(posts).toHaveLength(0);
   });
 }
+
+test("interrupted recovery requires explicit consent, sends one scoped request and keeps the saved summary", async ({
+  page,
+}) => {
+  const posts = await setup(page, {
+    partial: true,
+    unknown: true,
+    recovery: true,
+  });
+  const open = page.getByRole("button", {
+    name: "Khôi phục phần bị gián đoạn: Nhân viên B",
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Khôi phục báo cáo của Nhân viên B",
+  });
+  const confirm = dialog.getByRole("button", {
+    name: "Xác nhận khôi phục",
+    exact: true,
+  });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("button", { name: "Hủy", exact: true }).click();
+  expect(posts).toHaveLength(0);
+  await open.click();
+  await dialog.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(dialog).not.toBeVisible();
+  await expect(
+    page.getByText(
+      /Bản tổng hợp hiện có chưa được cập nhật từ phần nhân viên khôi phục/,
+    ),
+  ).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].path).toBe(root + "/41/retry-interrupted");
+  expect(posts[0].body).toMatchObject({ unit_id: 90, acknowledge_cost: true });
+  expect(
+    (posts[0].body as { idempotency_key: string }).idempotency_key,
+  ).toMatch(/^[a-f0-9-]{36}$/);
+  await expect(
+    page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Tải lại", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "1. Kết quả trong kỳ", exact: true }),
+  ).toBeVisible();
+  expect(posts).toHaveLength(1);
+});

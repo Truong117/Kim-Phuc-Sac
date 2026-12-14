@@ -129,6 +129,8 @@ export interface WorkReportAnalysis {
   employees: AnalysisEmployee[];
   source_reports: AnalysisSource[];
   errors: { unit_key: string; code: string; max_output_tokens?: number }[];
+  interrupted_units?: { id: number; employee_id: number; unit_key: string }[];
+  summary_needs_refresh?: boolean;
   can_retry: boolean;
   can_regenerate: boolean;
   can_regenerate_summary?: boolean;
