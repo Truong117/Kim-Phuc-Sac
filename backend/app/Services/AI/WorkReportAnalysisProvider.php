@@ -13,8 +13,20 @@ class WorkReportAnalysisProvider
             return null;
         }
         [$gateway, $request] = $this->request($run, $unit, $input);
-        $response = $gateway->cached($request);
-        if ($response === null && ($unit->attempts > 1 || isset($unit->input['_previous_unit_id']))) {
+        $approved = WorkReportInterruptedRetry::approved($run, $unit);
+        try {
+            $response = $gateway->cached($request);
+        } catch (AiGatewayException $exception) {
+            if (! $approved || $exception->errorCode !== 'AI_OUTCOME_REVIEW_REQUIRED') {
+                throw $exception;
+            }
+            $response = null;
+        }
+        if ($approved && $response === null) {
+            [$gateway, $request] = $this->request($run, $unit, $input, true);
+            $response = $gateway->cached($request);
+        }
+        if (! $approved && $response === null && ($unit->attempts > 1 || isset($unit->input['_previous_unit_id']))) {
             $original = isset($unit->input['_previous_unit_id'])
                 ? WorkReportAnalysisUnit::query()->find($unit->input['_previous_unit_id']) : $unit;
             if ($original !== null) {
@@ -59,19 +71,20 @@ class WorkReportAnalysisProvider
         if ($cached !== null) {
             return $cached;
         }
-        [$gateway, $request] = $this->request($run, $unit, $input);
+        [$gateway, $request] = $this->request($run, $unit, $input, WorkReportInterruptedRetry::approved($run, $unit));
 
         return $this->payload($gateway->respond($request));
     }
 
-    private function request(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input): array
+    private function request(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input, bool $interruptedRetry = false): array
     {
         $settings = $run->analysis_config;
         WorkReportAnalysisOutput::assertExecutable($settings);
         $tokens = WorkReportExecutionPolicy::outputTokens($settings, str_starts_with($unit->unit_key, 'summary'));
         $gateway = new OpenAiGateway([...WorkReportBudgetPolicy::gateway($settings), 'max_output_tokens' => $tokens,
             'work_report_content_guard' => true,
-            'max_content_executions' => min((int) $settings['unit_attempts'], max(1, (int) config('work_report_ai.unit_attempts', 2)))]);
+            ...($interruptedRetry ? ['max_attempts' => 1] : []),
+            'max_content_executions' => $interruptedRetry ? 1 : min((int) $settings['unit_attempts'], max(1, (int) config('work_report_ai.unit_attempts', 2)))]);
         $stage = str_starts_with($unit->unit_key, 'employee:') ? 'employee'
             : (str_starts_with($unit->unit_key, 'summary:batch:') ? 'summary_batch' : 'summary');
         $summaryContract = $stage !== 'employee' && WorkReportSummaryContract::enabled($settings);
@@ -82,7 +95,7 @@ class WorkReportAnalysisProvider
         $request = new AiGatewayRequest(
             organizationId: (int) $run->organization_id,
             requestedByUserId: (int) $run->requested_by_user_id,
-            feature: 'work_report_analysis', idempotencyKey: 'work-content-v1:'.$key,
+            feature: 'work_report_analysis', idempotencyKey: 'work-content-v1:'.$key.($interruptedRetry ? ':interrupted-retry-v1' : ''),
             instructions: WorkReportAnalysisOutput::instructions($settings)
                 .($summaryContract ? "\n".WorkReportSummaryContract::instructions() : ''), input: $input,
             schemaName: $summaryContract ? 'kps_work_report_summary_v1' : 'kps_work_report_analysis_v3_2',

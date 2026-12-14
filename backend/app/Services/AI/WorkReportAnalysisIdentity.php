@@ -51,7 +51,7 @@ final class WorkReportAnalysisIdentity
     public static function input(array $input): array
     {
         unset($input['_reused_from_unit_id'], $input['_reused_from_usage_record_id'],
-            $input['_previous_attempts'], $input['_previous_unit_id']);
+            $input['_previous_attempts'], $input['_previous_unit_id'], $input['_interrupted_retry']);
 
         return $input;
     }

@@ -21,6 +21,7 @@ import Button from "@/components/ui/button/Button";
 import WorkAnalysisResult from "@/components/ai/WorkAnalysisResult";
 import WorkAnalysisEmployees from "@/components/ai/WorkAnalysisEmployees";
 import WorkAnalysisHistory from "@/components/ai/WorkAnalysisHistory";
+import WorkAnalysisInterruptedRetry from "@/components/ai/WorkAnalysisInterruptedRetry";
 import WorkAnalysisRegenerate from "@/components/ai/WorkAnalysisRegenerate";
 import useWorkReportAnalysis from "@/hooks/useWorkReportAnalysis";
 import {
@@ -458,6 +459,16 @@ function PeriodWorkReportInsights() {
                       {t("partialHint")}
                     </p>
                   )}
+                  {run.summary_needs_refresh && (
+                    <p className="text-warning-700 dark:text-warning-300">
+                      {t("interruptedRetry.summaryStale")}
+                    </p>
+                  )}
+                  <WorkAnalysisInterruptedRetry
+                    key={run.id}
+                    run={run}
+                    onRecovered={state.refresh}
+                  />
                   {run.errors.map((error) => (
                     <p
                       key={error.unit_key}

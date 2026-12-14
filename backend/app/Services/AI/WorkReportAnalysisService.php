@@ -257,7 +257,7 @@ class WorkReportAnalysisService
 
     private function retryableUnit(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit): bool
     {
-        if ($unit->status !== 'failed' || $unit->attempts >= $run->analysis_config['unit_attempts']
+        if (isset($unit->input['_interrupted_retry']) || $unit->status !== 'failed' || $unit->attempts >= $run->analysis_config['unit_attempts']
             || WorkReportBudgetPolicy::blocksRetry($unit->error_code)
             || in_array($unit->error_code, ['AI_OUTPUT_TRUNCATED', 'AI_NO_VALID_PARTS'], true)
             || ($unit->unit_key === 'summary' && isset($unit->input['_batch_ids']) && ! ($unit->input['_consolidate'] ?? false))) {
@@ -475,6 +475,10 @@ class WorkReportAnalysisService
                 'parent_id' => $revision?->parent_analysis_id],
             'can_regenerate' => (bool) config('work_report_ai.enabled') && in_array($run->status, ['completed', 'partial'], true),
             'can_regenerate_summary' => (bool) config('work_report_ai.enabled') && $this->canReuseEmployees($run),
+            'summary_needs_refresh' => (bool) ($units->firstWhere('unit_key', 'summary')?->input['_employee_recovery_pending'] ?? false),
+            'interrupted_units' => $includeContent ? $units->filter(fn ($u) => WorkReportInterruptedRetry::eligible($run, $u))
+                ->map(fn ($u) => ['id' => $u->id, 'employee_id' => $u->input['employee_id'],
+                    'unit_key' => $u->unit_key])->values()->all() : [],
             'summary_parts' => count($units->firstWhere('unit_key', 'summary')?->input['_batch_ids'] ?? []),
             'reused_employee_units' => $units->filter(fn ($u) => str_starts_with($u->unit_key, 'employee:')
                 && (isset($u->input['_reused_from_unit_id']) || isset($u->input['_reused_from_usage_record_id'])))->count(),

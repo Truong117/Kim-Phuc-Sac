@@ -41,6 +41,21 @@ export const createWorkAnalysis = (
   });
 export const retryWorkAnalysis = (id: number, signal?: AbortSignal) =>
   data<WorkReportAnalysis>(`/${id}/retry`, { method: "POST", signal });
+export const retryInterruptedWorkAnalysis = (
+  id: number,
+  unitId: number,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  data<WorkReportAnalysis>(`/${id}/retry-interrupted`, {
+    method: "POST",
+    body: JSON.stringify({
+      unit_id: unitId,
+      idempotency_key: key,
+      acknowledge_cost: true,
+    }),
+    signal,
+  });
 export const regenerateWorkAnalysis = (
   id: number,
   key: string,

@@ -384,7 +384,7 @@ class WorkReportAnalysisWorker
             $units = $this->analyses->activeUnits($run, $units);
             $completed = $units->where('status', 'completed')->count();
             $run->update([
-                'status' => $completed === $units->count() ? 'completed' : ($completed > 0 ? 'partial' : 'failed'),
+                'status' => $completed === $units->count() && ! ($summary->input['_employee_recovery_pending'] ?? false) ? 'completed' : ($completed > 0 ? 'partial' : 'failed'),
                 'result' => $summary->status === 'completed' ? $summary->result : null,
                 'completed_at' => now(),
             ]);

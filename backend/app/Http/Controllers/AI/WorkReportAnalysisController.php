@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AI;
 use App\Http\Controllers\Controller;
 use App\Services\AI\ReportPeriodInput;
 use App\Services\AI\WorkReportAnalysisService;
+use App\Services\AI\WorkReportInterruptedRetry;
 use App\Services\AI\WorkReportRegenerationService;
 use App\Services\Reports\WeeklyReportWord;
 use Illuminate\Http\JsonResponse;
@@ -73,6 +74,15 @@ class WorkReportAnalysisController extends Controller
     public function retry(int $id, Request $request, WorkReportAnalysisService $service): JsonResponse
     {
         return response()->json(['data' => $service->payload($request->user(), $service->retry($request->user(), $id))], 202);
+    }
+
+    public function retryInterrupted(int $id, Request $request, WorkReportInterruptedRetry $recovery, WorkReportAnalysisService $service): JsonResponse
+    {
+        $input = $request->validate(['unit_id' => ['required', 'integer', 'min:1'],
+            'idempotency_key' => ['required', 'uuid'], 'acknowledge_cost' => ['required', 'accepted']]);
+        $run = $recovery->retry($request->user(), $id, (int) $input['unit_id'], $input['idempotency_key']);
+
+        return response()->json(['data' => $service->payload($request->user(), $run)], 202);
     }
 
     public function regenerate(int $id, Request $request, WorkReportRegenerationService $service): JsonResponse

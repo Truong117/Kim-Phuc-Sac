@@ -419,6 +419,7 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
             Route::get('/{id}', [WorkReportAnalysisController::class, 'show'])->whereNumber('id');
             Route::get('/{id}/word', [WorkReportAnalysisController::class, 'export'])->whereNumber('id');
             Route::get('/{id}/sources', [WorkReportAnalysisController::class, 'sources'])->whereNumber('id');
+            Route::post('/{id}/retry-interrupted', [WorkReportAnalysisController::class, 'retryInterrupted'])->whereNumber('id')->middleware('throttle:4,1');
             Route::post('/{id}/retry', [WorkReportAnalysisController::class, 'retry'])->whereNumber('id')->middleware('throttle:4,1');
             Route::post('/{id}/regenerate', [WorkReportAnalysisController::class, 'regenerate'])->whereNumber('id')->middleware('throttle:4,1');
         });
