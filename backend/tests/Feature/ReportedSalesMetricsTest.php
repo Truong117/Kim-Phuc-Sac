@@ -120,6 +120,51 @@ class ReportedSalesMetricsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_parenthesized_purchases_without_a_total_keep_revenue_in_all_periods_without_ai(): void
+    {
+        CarbonImmutable::setTestNow('2027-01-02 04:00:00 UTC');
+        $admin = $this->member('ADMIN');
+        $alice = $this->member('SALES_STAFF');
+        $this->report($alice, '2026-12-10', 'doanh số ( 1.250.000 vnđ mua 1 B5), ( 600.000 vnđ mua 1 hộp mặt nạ NMN)');
+        Queue::fake();
+        config(['work_report_ai.enabled' => false]);
+        foreach ([['2026-12-10', '2026-12-10'], ['2026-12-06', '2026-12-12'], ['2026-12-01', '2026-12-31']] as [$start, $end]) {
+            $this->actingAs($admin, 'web')->getJson('/api/ai/work-report-analyses/preview?start_date='.$start.'&end_date='.$end)
+                ->assertOk()->assertJsonPath('data.sales_metrics.revenue.status', 'confirmed')
+                ->assertJsonPath('data.sales_metrics.revenue.value', '1850000')
+                ->assertJsonPath('data.sales_metrics.quantity.status', 'needs_confirmation');
+            $this->app['auth']->forgetGuards();
+            $this->actingAs($alice, 'web')->getJson('/api/reports/my-summary?start_date='.$start.'&end_date='.$end)
+                ->assertOk()->assertJsonPath('data.sales_metrics.revenue.value', '1850000');
+            $this->app['auth']->forgetGuards();
+        }
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+        $this->assertSame(0, WorkReportAnalysis::count());
+    }
+
+    public function test_saved_weekly_run_and_word_read_purchase_groups_from_frozen_source(): void
+    {
+        CarbonImmutable::setTestNow('2026-12-14 04:00:00 UTC');
+        $admin = $this->member('ADMIN');
+        $alice = $this->member('SALES_STAFF');
+        $id = $this->report($alice, '2026-12-10', 'doanh số ( 1.250.000 vnđ mua 1 B5), ( 600.000 vnđ mua 1 hộp mặt nạ NMN)');
+        $this->actingAs($admin, 'web');
+        $run = $this->postJson('/api/ai/work-report-analyses', ['start_date' => '2026-12-06', 'end_date' => '2026-12-12'])
+            ->assertAccepted()->assertJsonPath('data.sales_metrics.revenue.value', '1850000')->json('data.id');
+        DailyReportItem::query()->where('daily_report_id', $id)->update(['result' => 'Doanh số 9.000.000 vnđ (1 B5)']);
+        $this->getJson('/api/ai/work-report-analyses/'.$run)->assertOk()
+            ->assertJsonPath('data.sales_metrics.revenue.value', '1850000');
+        $response = $this->get('/api/ai/work-report-analyses/'.$run.'/word?mode=summary')->assertOk();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+        $this->assertStringContainsString('Tổng doanh thu đã báo cáo: 1.850.000 đồng', $xml);
+        $this->assertStringNotContainsString('Tổng doanh thu đã báo cáo: 9.000.000', $xml);
+        Http::assertNothingSent();
+    }
+
     private function retailReport(User $user): int
     {
         $id = $this->report($user, '2026-12-02', 'Doanh số 4.200.000 vnđ (2 điều trị, 1 dưỡng sáng da, tặng 1 dưỡng sáng da)');
