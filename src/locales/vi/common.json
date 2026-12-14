@@ -2489,6 +2489,19 @@
     }
   },
   "workReportAnalysis": {
+    "interruptedRetry": {
+      "button": "Khôi phục phần bị gián đoạn: {{name}}",
+      "title": "Khôi phục báo cáo của {{name}}",
+      "description": "Chỉ xử lý lại một phần nhân viên bị gián đoạn. Giữ nguyên những phần đã hoàn thành và bản tổng hợp hiện có. Sau khi khôi phục, có thể chọn “Tạo lại riêng tổng hợp” để cập nhật toàn công ty.",
+      "cost": "Lượt trước chưa xác định kết quả và có thể đã phát sinh phí. Thao tác này cho phép thêm tối đa một lượt gọi AI cho phần đã chọn, vẫn chịu hạn mức ngân sách và giới hạn số lần thử hiện có.",
+      "acknowledge": "Tôi đã hiểu và đồng ý chi phí có thể phát sinh cho một lần khôi phục.",
+      "cancel": "Hủy",
+      "confirm": "Xác nhận khôi phục",
+      "working": "Đang gửi yêu cầu…",
+      "error": "Chưa thể khôi phục. Hãy tải lại để kiểm tra trạng thái.",
+      "networkError": "Chưa xác định yêu cầu đã được nhận hay chưa. Bấm xác nhận lại sẽ kiểm tra cùng yêu cầu, không tạo thêm lần khôi phục.",
+      "summaryStale": "Bản tổng hợp hiện có chưa được cập nhật từ phần nhân viên khôi phục. Sau khi nhân viên hoàn tất, chọn “Tạo lại riêng tổng hợp” nếu cần cập nhật toàn công ty."
+    },
     "dailyTitle": "Phân tích báo cáo ngày",
     "dailyMetaTitle": "Phân tích báo cáo ngày | KIM PHỤC SẮC",
     "dailyDate": "Ngày công việc",
