@@ -2490,8 +2490,8 @@
   },
   "workReportAnalysis": {
     "interruptedRetry": {
-      "button": "Khôi phục phần bị gián đoạn: {{name}}",
-      "title": "Khôi phục báo cáo của {{name}}",
+      "button": "Khôi phục phần bị gián đoạn: {name}",
+      "title": "Khôi phục báo cáo của {name}",
       "description": "Chỉ xử lý lại một phần nhân viên bị gián đoạn. Giữ nguyên những phần đã hoàn thành và bản tổng hợp hiện có. Sau khi khôi phục, có thể chọn “Tạo lại riêng tổng hợp” để cập nhật toàn công ty.",
       "cost": "Lượt trước chưa xác định kết quả và có thể đã phát sinh phí. Thao tác này cho phép thêm tối đa một lượt gọi AI cho phần đã chọn, vẫn chịu hạn mức ngân sách và giới hạn số lần thử hiện có.",
       "acknowledge": "Tôi đã hiểu và đồng ý chi phí có thể phát sinh cho một lần khôi phục.",
