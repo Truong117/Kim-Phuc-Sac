@@ -2,13 +2,19 @@ name: CI
 
 on:
   pull_request:
-    branches:
-      - staging
-      - main
+    branches: [staging, main]
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        edited,
+        labeled,
+        unlabeled,
+      ]
   push:
-    branches:
-      - staging
-      - main
+    branches: [staging, main]
   workflow_dispatch:
 
 permissions:
@@ -19,12 +25,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Test plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total_shards: ${{ steps.plan.outputs.total_shards }}
+      background_full: ${{ steps.plan.outputs.background_full }}
+      container_required: ${{ steps.plan.outputs.container_required }}
+      backend_smoke: ${{ steps.plan.outputs.backend_smoke }}
+    steps:
+      - name: Checkout repository and diff history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify previously tested merge
+        id: merge-proof
+        if: github.event_name == 'push'
+        run: node tools/ci/verify-merge.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Select tests with conservative fallback
+        id: plan
+        run: node tools/ci/plan.mjs
+        env:
+          CI_VERIFIED_MERGE: ${{ steps.merge-proof.outputs.verified_merge || 'false' }}
+      - name: Save exact test plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-test-plan
+          path: .ci/plan.json
+          include-hidden-files: true
+          retention-days: 2
+          if-no-files-found: error
+
   branch-policy:
     name: Branch policy
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-
     steps:
       - name: Validate pull request flow
         shell: bash
@@ -33,126 +83,146 @@ jobs:
           HEAD_BRANCH: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-
           case "$BASE_BRANCH" in
             staging)
               case "$HEAD_BRANCH" in
                 feature/*|fix/*|refactor/*|hotfix/*) ;;
-                *)
-                  echo "Pull requests into staging must come from feature/*, fix/*, refactor/*, or hotfix/*."
-                  exit 1
-                  ;;
-              esac
-              ;;
+                *) echo "PRs into staging must use feature/*, fix/*, refactor/*, or hotfix/*."; exit 1 ;;
+              esac ;;
             main)
               case "$HEAD_BRANCH" in
                 staging|hotfix/*) ;;
-                *)
-                  echo "Pull requests into main must come from staging or an approved hotfix/* branch."
-                  exit 1
-                  ;;
-              esac
-              ;;
-            *)
-              echo "Unsupported pull request base branch: $BASE_BRANCH"
-              exit 1
-              ;;
+                *) echo "PRs into main must use staging or hotfix/*."; exit 1 ;;
+              esac ;;
+            *) echo "Unsupported PR base branch."; exit 1 ;;
           esac
 
   frontend-checks:
     name: Frontend checks
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - name: Install frontend dependencies
         timeout-minutes: 3
         run: npm ci
-
-      - name: Run frontend tests
+      - name: Run frontend and CI policy tests
         run: npm test
-
       - name: Run ESLint
         run: npm run lint
-
-      - name: Build frontend
+      - name: Build frontend once for every browser shard
         run: npm run build
         env:
-          VITE_API_BASE_URL: http://localhost:8000
+          VITE_API_BASE_URL: /
+          VITE_SPA_UI_PREVIEW_ENABLED: "true"
+      - name: Share this run's tested frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-frontend-build
+          path: dist/
+          retention-days: 2
+          if-no-files-found: error
 
-  frontend-browser:
-    name: Frontend browser tests
+  browser-shards:
+    name: Browser shard ${{ matrix.shard }}/${{ needs.plan.outputs.total_shards }}
+    needs: [plan, frontend-checks]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     container:
-      # Keep this version aligned with @playwright/test in package-lock.json.
+      # Keep aligned with @playwright/test in package-lock.json.
       image: mcr.microsoft.com/playwright:v1.64.1-noble
       options: --user 1001
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - name: Install frontend dependencies
         timeout-minutes: 3
         run: npm ci
-
-      - name: Run frontend browser tests
-        timeout-minutes: 15
-        run: npx playwright test --config playwright.report-validation.config.ts
-
-      - name: Upload browser failure diagnostics
-        if: ${{ failure() }}
+      - name: Read this run's test plan
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-test-plan
+          path: .ci/
+      - name: Restore this run's tested frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-frontend-build
+          path: dist/
+      - name: Run selected browser tests
+        timeout-minutes: 9
+        run: node tools/ci/run-browser.mjs
+        env:
+          CI_BROWSER_SHARD: ${{ matrix.shard }}
+          CI_BROWSER_TOTAL_SHARDS: ${{ needs.plan.outputs.total_shards }}
+          CI_BROWSER_PREBUILT: "true"
+      - name: Upload shard failure diagnostics
+        if: failure()
         timeout-minutes: 1
         uses: actions/upload-artifact@v4
         with:
-          name: frontend-browser-failure
-          path: test-results/report-validation/
+          name: frontend-browser-failure-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            test-results/report-validation/
+            .ci/browser-results-*.json
           if-no-files-found: ignore
           retention-days: 7
 
-  # Keep the required check name stable for existing branch protection rules.
-  frontend:
-    name: Frontend
-    needs: [frontend-checks, frontend-browser]
-    if: ${{ always() }}
+  # Preserve existing required check names, including the browser check.
+  frontend-browser:
+    name: Frontend browser tests
+    needs: [plan, browser-shards]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-
     steps:
-      - name: Require both frontend jobs to succeed
+      - name: Require the planned browser shards to pass
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          BROWSER_RESULT: ${{ needs.browser-shards.result }}
+        run: |
+          test "$PLAN_RESULT" = success
+          test "$BROWSER_RESULT" = success
+
+  frontend:
+    name: Frontend
+    needs: [plan, frontend-checks, frontend-browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all foreground frontend checks
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           CHECKS_RESULT: ${{ needs.frontend-checks.result }}
           BROWSER_RESULT: ${{ needs.frontend-browser.result }}
         run: |
-          set -euo pipefail
-          echo "Frontend checks: $CHECKS_RESULT"
-          echo "Frontend browser tests: $BROWSER_RESULT"
-          if [[ "$CHECKS_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
-            exit 1
-          fi
+          test "$PLAN_RESULT" = success
+          test "$CHECKS_RESULT" = success
+          test "$BROWSER_RESULT" = success
 
   backend:
     name: Backend
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -174,35 +244,36 @@ jobs:
       WEEKLY_PLAN_STORAGE_DISK: local
       KPS_AI_DRIVER: fake
       WEEKLY_PLAN_DOCUMENT_AI_DRIVER: none
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: "8.2"
           extensions: mbstring, bcmath, pdo_sqlite, sqlite3, zip, xml
           coverage: none
-
       - name: Validate Composer configuration
         run: composer validate --strict
-
+      - name: Cache backend dependencies
+        uses: actions/cache@v4
+        with:
+          path: backend/vendor
+          key: ${{ runner.os }}-php82-vendor-${{ hashFiles('backend/composer.lock') }}
       - name: Install backend dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
-
       - name: Check backend formatting
         run: vendor/bin/pint --test -v
-
-      - name: Run backend tests
+      - name: Run full backend tests before merge
+        if: needs.plan.outputs.backend_smoke != 'true'
         run: php artisan test
-
+      - name: Check integrated authentication, authorization, health and AI budget
+        if: needs.plan.outputs.backend_smoke == 'true'
+        run: php artisan test --filter='AuthenticationTest|WorkspaceAccessTest|PermissionMiddlewareTest|AiGatewayTest|WorkReportBudgetRecoveryTest|HealthEndpointTest'
       - name: Verify staging AI acceptance loader
         run: php ../tools/test-kps-ai-acceptance.php
-
       - name: Parse PowerShell acceptance loader
         shell: pwsh
         run: |
@@ -220,21 +291,97 @@ jobs:
 
   backend-container:
     name: Backend container build
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    steps:
+      - name: Explain unchanged container coverage
+        if: needs.plan.outputs.container_required != 'true'
+        run: echo 'No container/runtime/shared change; retain the required check without rebuilding an unchanged image.'
+      - name: Checkout repository
+        if: needs.plan.outputs.container_required == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up cached Docker builder
+        if: needs.plan.outputs.container_required == 'true'
+        uses: docker/setup-buildx-action@v3
+      - name: Build backend image without publishing
+        if: needs.plan.outputs.container_required == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          load: true
+          push: false
+          tags: kps-backend-ci
+          cache-from: type=gha,scope=kps-backend-ci
+          cache-to: type=gha,scope=kps-backend-ci,mode=max
+      - name: Verify startup, routing and concurrent health response
+        if: needs.plan.outputs.container_required == 'true'
+        shell: pwsh
+        run: ./backend/scripts/Test-ProductionContainer.ps1 -Image kps-backend-ci -SkipBuild
+      - name: Verify AI worker restart and graceful shutdown
+        if: needs.plan.outputs.container_required == 'true'
+        run: python3 backend/tests/Deployment/test-ai-supervisor.py
 
+  hotfix-regression:
+    name: Hotfix extended regression ${{ matrix.shard }}/4
+    # Deliberately outside the required Frontend aggregate. Start only after its
+    # gates pass; failures stay visible and must be addressed, not waived.
+    needs: [plan, frontend, backend, backend-container, branch-policy]
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      needs.plan.outputs.background_full == 'true' &&
+      needs.frontend.result == 'success' && needs.backend.result == 'success' &&
+      needs.backend-container.result == 'success' && needs.branch-policy.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble
+      options: --user 1001
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Build backend image without publishing
-        run: docker build --file backend/Dockerfile --tag kps-backend-ci backend
-
-      - name: Verify startup, routing and concurrent health response
-        shell: pwsh
-        run: ./backend/scripts/Test-ProductionContainer.ps1 -Image kps-backend-ci -SkipBuild
-
-      - name: Verify AI worker restart and graceful shutdown
-        run: python3 backend/tests/Deployment/test-ai-supervisor.py
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install frontend dependencies
+        timeout-minutes: 3
+        run: npm ci
+      - name: Read this run's test plan
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-test-plan
+          path: .ci/
+      - name: Restore this run's tested frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-frontend-build
+          path: dist/
+      - name: Run the full background browser regression
+        timeout-minutes: 9
+        run: node tools/ci/run-browser.mjs --full
+        env:
+          CI_BROWSER_SHARD: ${{ matrix.shard }}
+          CI_BROWSER_TOTAL_SHARDS: "4"
+          CI_BROWSER_PREBUILT: "true"
+      - name: Upload extended regression failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotfix-regression-failure-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            test-results/report-validation/
+            .ci/browser-results-*.json
+          if-no-files-found: ignore
+          retention-days: 7
