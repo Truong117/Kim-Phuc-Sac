@@ -8,9 +8,11 @@ final class ReportedRetailSale
     public static function item(array $report, array $item): ?array
     {
         $text = trim((string) ($item['result'] ?? ''));
-        if (preg_match_all('/doanh\s*(?:thu|số)/iu', $text) !== 1
-            || ! preg_match('/^(?:tổng\s+)?doanh\s*(?:thu|số)\s*(?:(?:hôm nay|trong ngày)\s*)?[:=]?\s*('.ReportedSalesExtractor::NUMBER.')\s*('.ReportedSalesExtractor::MONEY.')?\s*(?=\()/iu', $text, $head)) {
+        if (preg_match_all('/doanh\s*(?:thu|số)/iu', $text) !== 1) {
             return null;
+        }
+        if (! preg_match('/^(?:tổng\s+)?doanh\s*(?:thu|số)\s*(?:(?:hôm nay|trong ngày)\s*)?[:=]?\s*('.ReportedSalesExtractor::NUMBER.')\s*('.ReportedSalesExtractor::MONEY.')?\s*(?=\()/iu', $text, $head)) {
+            return self::purchases($report, $item, $text);
         }
         $unit = $head[2] ?? 'đồng';
         $amount = ReportedSalesNumber::parse($head[1], ReportedSalesExtractor::moneyScale($unit));
@@ -84,6 +86,48 @@ final class ReportedRetailSale
         }
 
         return $facts;
+    }
+
+    /** Explicit purchase groups without a separately declared total. */
+    private static function purchases(array $report, array $item, string $text): ?array
+    {
+        if (! preg_match('/^(?:tổng\s+)?doanh\s*(?:thu|số)\s*(?:(?:hôm nay|trong ngày)\s*)?[:=]?\s*(?=\()/iu', $text, $prefix)) {
+            return null;
+        }
+        $detail = self::parentheses(substr($text, strlen($prefix[0])));
+        if ($detail === null || $detail['groups'] === [] || ! preg_match('/^[\s,;.]*$/u', $detail['outside'])) {
+            return null;
+        }
+        $total = 0;
+        $products = $seen = [];
+        foreach ($detail['groups'] as $group) {
+            // Every group must explicitly describe a purchase and state its currency.
+            // A total, price note or unparsed tail must never become another sale.
+            if (! preg_match('/^\s*('.ReportedSalesExtractor::NUMBER.')\s*('.ReportedSalesExtractor::MONEY.')\s+(?:mua|bán(?:\s+(?:được|ra))?)\s+(.+?)\s*$/isu', $group['text'], $purchase)) {
+                return null;
+            }
+            $amount = ReportedSalesNumber::parse($purchase[1], ReportedSalesExtractor::moneyScale($purchase[2]));
+            if ($amount === null || $total > ReportedSalesNumber::LIMIT - $amount) {
+                return null;
+            }
+            $identity = json_encode([$amount, mb_strtolower(preg_replace('/\s+/u', ' ', trim($purchase[3])))]);
+            if (isset($seen[$identity])) {
+                // Repeated identical text cannot prove two separate transactions.
+                return null;
+            }
+            $seen[$identity] = true;
+            $total += $amount;
+            $products[] = '('.$purchase[3].')';
+        }
+        $normalized = [...$item, 'result' => rtrim($prefix[0]).' '.$total.' đồng '.implode(', ', $products)];
+
+        // Reuse the existing gift, quantity, scope and daily-total safeguards.
+        // Only the in-memory representation changes; evidence keeps the real source.
+        return array_map(function (array $fact) use ($text): array {
+            $fact['quote'] = mb_substr($text, 0, 220);
+
+            return $fact;
+        }, self::item($report, $normalized) ?? []);
     }
 
     /** @return array{groups: list<array{text: string, start: int, length: int}>, outside: string}|null */
