@@ -23,7 +23,7 @@ final class WorkReportAcceptanceFixture
         $identity = $this->target->verify();
         $plan = $this->dataset->build($batch, $end);
         $ledger = DB::table('migrations')->orderBy('id')->pluck('migration')->all();
-        if (! in_array(count($ledger), [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50], true) || $ledger !== array_slice(StagingBootstrapPlan::EXPECTED_MIGRATIONS, 0, count($ledger))) {
+        if (! in_array(count($ledger), [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], true) || $ledger !== array_slice(StagingBootstrapPlan::EXPECTED_MIGRATIONS, 0, count($ledger))) {
             throw new LogicException('FIXTURE_UNREVIEWED_MIGRATION_LEDGER');
         }
         if (count($ledger) >= 25 && (! Schema::hasColumn('daily_reports', 'next_day_plan')
@@ -47,6 +47,7 @@ final class WorkReportAcceptanceFixture
                 throw new LogicException('FIXTURE_AI_WALLET_SCHEMA_DRIFT');
             }
         }
+        $this->verifyWebsiteLeadSchema(count($ledger) >= 51);
         if (count($ledger) >= 49) {
             foreach ([
                 'ai_cost_charge_entries' => ['organization_id', 'environment', 'ai_usage_record_id', 'reservation_version', 'cost_microusd', 'measured', 'occurred_at'],
@@ -136,7 +137,8 @@ final class WorkReportAcceptanceFixture
             'database/migrations/2026_11_21_000000_create_daily_report_amendments.php',
             'database/migrations/2026_11_25_010000_create_report_holidays_tables.php',
             'database/migrations/2026_12_04_000000_create_ai_cost_alerts.php',
-            'database/migrations/2026_12_04_010000_add_ai_wallet_transactions.php'];
+            'database/migrations/2026_12_04_010000_add_ai_wallet_transactions.php',
+            'database/migrations/2026_12_15_000000_create_website_leads.php'];
         $hashes = [];
         // Match a Git checkout on Windows and Linux without weakening content binding.
         foreach ($files as $file) {
@@ -169,6 +171,31 @@ final class WorkReportAcceptanceFixture
             'organization_id' => (int) $org->id, 'roles' => $roles, 'already_applied' => $existing !== null, 'plan' => $plan, 'code_hashes' => $hashes,
             'expected_inserts' => ['users' => 7, 'departments' => 2, 'organization_memberships' => 7, 'membership_roles' => 7,
                 'daily_reports' => count($plan['reports']), 'daily_report_items' => array_sum(array_map(fn ($r) => count($r['items']), $plan['reports']))]];
+    }
+
+    private function verifyWebsiteLeadSchema(bool $applied): void
+    {
+        $tables = [
+            'website_lead_routes' => ['id', 'organization_id', 'source', 'assignee_user_id', 'revision', 'created_at', 'updated_at'],
+            'website_leads' => ['id', 'organization_id', 'source', 'event_id', 'wp_record_id', 'payload_hash', 'name', 'phone',
+                'product_slug', 'product_name', 'consent', 'is_test', 'submitted_at', 'assignee_user_id', 'status', 'note',
+                'mail_status', 'mail_payload', 'mail_connection_id', 'mail_connection_revision', 'mail_attempts', 'mail_available_at',
+                'mail_started_at', 'mail_accepted_at', 'mail_error_code', 'mail_provider_message_id', 'created_at', 'updated_at'],
+        ];
+        foreach ($tables as $table => $columns) {
+            if (Schema::hasTable($table) !== $applied) {
+                throw new LogicException('FIXTURE_PARTIAL_SCHEMA_REQUIRES_RECOVERY');
+            }
+            if ($applied && ! Schema::hasColumns($table, $columns)) {
+                throw new LogicException('FIXTURE_WEBSITE_LEAD_SCHEMA_DRIFT');
+            }
+        }
+        if ($applied && (! Schema::hasIndex('website_lead_routes', ['organization_id', 'source'], 'unique')
+            || ! Schema::hasIndex('website_leads', ['organization_id', 'source', 'event_id'], 'unique')
+            || ! Schema::hasIndex('website_leads', ['organization_id', 'assignee_user_id', 'created_at'])
+            || ! Schema::hasIndex('website_leads', ['mail_status', 'mail_available_at']))) {
+            throw new LogicException('FIXTURE_WEBSITE_LEAD_SCHEMA_DRIFT');
+        }
     }
 
     public function apply(string $batch, string $end, WorkReportFixtureManifest $store, string $approval, array $credentials): array
