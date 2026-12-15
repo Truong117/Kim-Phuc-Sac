@@ -97,5 +97,19 @@ Expected response:
 
 ## Current scope
 
+### Optional WordPress consultation integration
+
+The integration defaults to disabled. Apply only `2026_12_15_000000_create_website_leads.php` to the independently verified target, then run the additive `WebsiteLeadPermissionSeeder`; do not reseed all permissions during a release. Configure the `KPS_WEBSITE_LEADS_*` values from the environment examples. The secret must be at least 32 characters and must differ by environment.
+
+The fixed organization/source and current employee eligibility are resolved on the server. The signed WordPress `status` and `configure` actions expose only eligible recipients; route changes use `expected_revision` and never reassign previously assigned leads. Requests without an eligible owner are retained in `waiting_assignment` and assigned when a valid route is configured.
+
+For each POST `/api/inbound/wordpress/{status,configure,consultations,receipts,process}`, send `X-KPS-Key-Id`, `X-KPS-Timestamp` (Unix seconds), and `X-KPS-Signature` (lowercase hex SHA256 HMAC of `timestamp + "\n" + method + "\n" + exact path + "\n" + SHA256(raw JSON body)`). Requests require TLS, a matching database environment marker, a 300-second timestamp window, and bodies of at most 32 KiB. Event UUID plus server-owned source provide durable idempotency independently of this signature window.
+
+`website-leads:process --limit=3` processes due mail. Configure a real scheduler to run it every minute, or have the WordPress connector call the signed `process` endpoint (one item per call). A web deployment alone does not establish a scheduler. `accepted` means Gmail returned a provider ID, not confirmed inbox delivery. Ambiguous sends and interrupted workers become `unknown` and are never automatically resent; definite rate limits retry at most three attempts.
+
+Mail requires the existing Gmail API connection for `kimphucsac@gmail.com`, a matching connection fingerprint, and all website/mail feature switches. Non-production delivery is restricted to the server-configured `KPS_WEBSITE_LEADS_TEST_RECIPIENT`, labels all records/messages TEST, and suppresses Cc to other addresses. Production uses the designated employee and Cc `kimphucsac@gmail.com`. A disabled or changed employee/address prevents pending delivery. The existing internal compose outbox and actor permissions are unchanged.
+
+The authenticated `/api/website-leads` endpoints and internal notification links require the dedicated `leads.website.*` permissions. Sales staff see their own records; organization managers can view the organization's records; Spa roles are not granted access by this integration.
+
 - Implemented: Laravel foundation, MySQL configuration, public health endpoint, Sanctum session/cookie authentication, login, current-user lookup, logout, CSRF and credentialed CORS.
 - Planned separately: authorization, roles, permissions, profile management, password reset, organization structure, CRM, AI, and external integrations.

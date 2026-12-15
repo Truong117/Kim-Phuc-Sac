@@ -12,11 +12,14 @@ const formatNotificationTime = (value: string) => {
   const elapsedSeconds = Math.round((date.getTime() - Date.now()) / 1000);
   const formatter = new Intl.RelativeTimeFormat("vi-VN", { numeric: "auto" });
 
-  if (Math.abs(elapsedSeconds) < 60) return formatter.format(elapsedSeconds, "second");
+  if (Math.abs(elapsedSeconds) < 60)
+    return formatter.format(elapsedSeconds, "second");
   const elapsedMinutes = Math.round(elapsedSeconds / 60);
-  if (Math.abs(elapsedMinutes) < 60) return formatter.format(elapsedMinutes, "minute");
+  if (Math.abs(elapsedMinutes) < 60)
+    return formatter.format(elapsedMinutes, "minute");
   const elapsedHours = Math.round(elapsedMinutes / 60);
-  if (Math.abs(elapsedHours) < 24) return formatter.format(elapsedHours, "hour");
+  if (Math.abs(elapsedHours) < 24)
+    return formatter.format(elapsedHours, "hour");
 
   return new Intl.DateTimeFormat("vi-VN", {
     dateStyle: "short",
@@ -25,6 +28,13 @@ const formatNotificationTime = (value: string) => {
 };
 
 const getNotificationPath = (notification: UserNotification) => {
+  if (
+    notification.type === "WEBSITE_CONSULTATION" &&
+    notification.reference.type === "WEBSITE_LEAD"
+  ) {
+    return `/website-leads/${notification.reference.id}`;
+  }
+
   if (
     notification.type === "REPORT_COMMENT" &&
     notification.reference.type === "DAILY_REPORT"
@@ -102,7 +112,7 @@ export default function NotificationDropdown() {
       >
         <BellIcon className="size-5" aria-hidden="true" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -end-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-error-500 px-1 text-theme-xs font-semibold text-white ring-2 ring-white dark:ring-gray-900">
+          <span className="absolute -end-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-error-500 px-1 text-theme-xs font-semibold text-white ring-2 ring-white dark:ring-gray-900">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -165,7 +175,7 @@ export default function NotificationDropdown() {
                     disabled={pendingId === notification.id}
                     onClick={() => void handleNotificationClick(notification)}
                     className={cn(
-                      "flex w-full gap-3 border-b border-gray-100 px-3 py-3 text-start transition-colors last:border-b-0 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-kps-primary/30 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60 dark:border-gray-800 dark:hover:bg-white/5",
+                      "flex w-full gap-3 border-b border-gray-100 px-3 py-3 text-start transition-colors last:border-b-0 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-kps-primary/30 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-wait disabled:opacity-60 dark:border-gray-800 dark:hover:bg-white/5",
                       !notification.is_read &&
                         "bg-kps-primary/6 dark:bg-kps-primary/10",
                     )}
@@ -199,7 +209,9 @@ export default function NotificationDropdown() {
                             <span aria-hidden="true">•</span>
                           </>
                         )}
-                        <span>{formatNotificationTime(notification.created_at)}</span>
+                        <span>
+                          {formatNotificationTime(notification.created_at)}
+                        </span>
                       </span>
                     </span>
                   </button>

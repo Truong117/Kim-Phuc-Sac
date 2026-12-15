@@ -200,6 +200,9 @@ jobs:
       - name: Run backend tests
         run: php artisan test
 
+      - name: Verify WordPress consultation connector
+        run: php ../wordpress/kps-lead-connector/tests/run.php
+
       - name: Verify staging AI acceptance loader
         run: php ../tools/test-kps-ai-acceptance.php
 

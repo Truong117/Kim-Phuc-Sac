@@ -85,6 +85,7 @@
       "system": "Hệ thống"
     },
     "items": {
+      "websiteLeads": "Yêu cầu từ website",
       "dashboard": "Tổng quan",
       "newReport": "Báo cáo công việc",
       "reportHistory": "Lịch sử báo cáo",
@@ -5181,5 +5182,59 @@
     "cooldown": "Mỗi tài khoản gửi được tạo tối đa một lượt thử mới mỗi phút. Chờ đủ một phút rồi thử lại cùng lượt.",
     "uncertain": "Chưa xác nhận được kết quả. Giữ nguyên lượt thử và bấm Tải lại / kiểm tra kết quả; không tự tạo lượt mới.",
     "storageError": "Không lưu được lượt thử trên trình duyệt. Chưa gửi thư; cần cho phép lưu trữ rồi thử lại."
+  },
+  "websiteLeads": {
+    "listTitle": "Danh sách yêu cầu tư vấn",
+    "saveError": "Chưa lưu được cập nhật. Nội dung bạn nhập vẫn được giữ; hãy thử lại.",
+    "retry": "Thử lại",
+    "recipient": "Email người phụ trách",
+    "careStatus": "Trạng thái tư vấn",
+    "name": "Khách hàng",
+    "previous": "Trang trước",
+    "saving": "Đang lưu…",
+    "emptyDescription": "Yêu cầu được phân công cho bạn sẽ xuất hiện tại đây và trong mục thông báo.",
+    "note": "Ghi chú tư vấn",
+    "next": "Trang sau",
+    "refresh": "Làm mới",
+    "product": "Sản phẩm quan tâm",
+    "description": "Tiếp nhận và theo dõi khách đăng ký tư vấn trên website Kim Phục Sắc.",
+    "emptyTitle": "Chưa có yêu cầu tư vấn",
+    "mail": {
+      "failed": "Cần xử lý lỗi",
+      "queued": "Chờ gửi",
+      "accepted": "Đã gửi tới Gmail",
+      "unknown": "Cần kiểm tra kết quả",
+      "waiting_assignment": "Chờ phân công",
+      "cancelled": "Đã dừng gửi"
+    },
+    "mailNotice": "Trạng thái email thể hiện kết quả gửi tới dịch vụ Gmail. Thư đã được chấp nhận gửi vẫn cần được kiểm tra tại hộp thư người nhận.",
+    "total": "{count} yêu cầu",
+    "phone": "Số điện thoại",
+    "testNotice": "Đây là yêu cầu kiểm thử. Không liên hệ số điện thoại trong hồ sơ này.",
+    "careTitle": "Theo dõi tư vấn",
+    "email": "Email thông báo",
+    "assignee": "Người phụ trách",
+    "notFound": "Không tìm thấy yêu cầu hoặc bạn chưa có quyền xem hồ sơ này.",
+    "page": "Trang {current} / {total}",
+    "receivedAt": "Thời gian đăng ký",
+    "saved": "Đã lưu tiến độ tư vấn.",
+    "customerTitle": "Thông tin yêu cầu",
+    "save": "Lưu cập nhật",
+    "loading": "Đang tải yêu cầu…",
+    "title": "Yêu cầu từ website",
+    "disabled": "Chức năng tiếp nhận tư vấn từ website chưa được bật ở môi trường này.",
+    "open": "Xem yêu cầu",
+    "notePlaceholder": "Nội dung đã trao đổi, nhu cầu của khách và việc cần làm tiếp theo…",
+    "status": {
+      "NEW": "Mới",
+      "COMPLETED": "Hoàn tất",
+      "IN_PROGRESS": "Đang tư vấn"
+    },
+    "test": "TEST",
+    "unassigned": "Chờ phân công",
+    "careDescription": "Đọc thông báo chưa được tính là đã xử lý. Hãy lưu tiến độ sau khi tư vấn khách.",
+    "loadError": "Chưa tải được yêu cầu. Bạn hãy thử lại.",
+    "noNote": "Chưa có ghi chú tư vấn.",
+    "back": "← Danh sách yêu cầu"
   }
 }

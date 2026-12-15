@@ -19,6 +19,13 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 
+Artisan::command('website-leads:process {--limit=3}', function (\App\Services\WebsiteLeads\WebsiteLeadMailer $mailer): void {
+    $this->info('Processed website mail: '.$mailer->processPending((int) $this->option('limit')));
+})->purpose('Process due website consultation mail; ambiguous sends require review');
+
+Schedule::command('website-leads:process')->everyMinute()->withoutOverlapping()
+    ->when(fn () => (bool) config('website_leads.enabled') && (bool) config('website_leads.mail_enabled'));
+
 Artisan::command('report-automation:tick', function (ReportAutomation $automation): int {
     try {
         $this->info(json_encode($automation->tick(), JSON_THROW_ON_ERROR));
