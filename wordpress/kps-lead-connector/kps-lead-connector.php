@@ -2,7 +2,7 @@
 /**
  * Plugin Name: KPS Lead Connector — Staging
  * Description: Lưu hàng chờ và chuyển yêu cầu tư vấn sang hệ thống nội bộ, với cấu hình và trạng thái dành cho quản trị.
- * Version: 0.1.0
+ * Version: 0.1.1
  * Requires PHP: 7.4
  */
 defined( 'ABSPATH' ) || exit;

@@ -39,12 +39,15 @@ use App\Http\Controllers\Spa\SpaCatalogController;
 use App\Http\Controllers\Tasks\TaskController;
 use App\Http\Controllers\UserManagement\ReferenceController;
 use App\Http\Controllers\UserManagement\UserController;
+use App\Http\Controllers\WebsiteLeads\WebsiteLeadController;
+use App\Http\Controllers\WebsiteLeads\WordPressLeadController;
 use App\Http\Controllers\WeeklyPlanning\GoogleDocsEmployeeMappingController;
 use App\Http\Controllers\WeeklyPlanning\GoogleDocsFolderRegistryController;
 use App\Http\Controllers\WeeklyPlanning\GoogleDocsPreviewController;
 use App\Http\Controllers\WeeklyPlanning\GoogleDocsSourceController;
 use App\Http\Controllers\WeeklyPlanning\WeeklyPlanController;
 use App\Http\Controllers\WorkspaceController;
+use App\Http\Middleware\AuthenticateWordPressLead;
 use App\Http\Middleware\EnsureAiReportManager;
 use Illuminate\Support\Facades\Route;
 
@@ -67,22 +70,22 @@ Route::prefix('auth')->group(function () {
 });
 
 // Google callback uses one-time server-side state, not a browser session cookie.
-Route::prefix('inbound/wordpress')->middleware([\App\Http\Middleware\AuthenticateWordPressLead::class, 'throttle:60,1,wordpress-ingress'])->group(function (): void {
-    Route::post('/status', [\App\Http\Controllers\WebsiteLeads\WordPressLeadController::class, 'status']);
-    Route::post('/configure', [\App\Http\Controllers\WebsiteLeads\WordPressLeadController::class, 'configure']);
-    Route::post('/consultations', [\App\Http\Controllers\WebsiteLeads\WordPressLeadController::class, 'receive']);
-    Route::post('/receipts', [\App\Http\Controllers\WebsiteLeads\WordPressLeadController::class, 'receipts']);
-    Route::post('/process', [\App\Http\Controllers\WebsiteLeads\WordPressLeadController::class, 'process'])->middleware('throttle:6,1,wordpress-mail-process');
+Route::prefix('inbound/wordpress')->middleware([AuthenticateWordPressLead::class, 'throttle:60,1,wordpress-ingress'])->group(function (): void {
+    Route::post('/status', [WordPressLeadController::class, 'status']);
+    Route::post('/configure', [WordPressLeadController::class, 'configure']);
+    Route::post('/consultations', [WordPressLeadController::class, 'receive']);
+    Route::post('/receipts', [WordPressLeadController::class, 'receipts']);
+    Route::post('/process', [WordPressLeadController::class, 'process'])->middleware('throttle:6,1,wordpress-mail-process');
 });
 
 Route::get('/integrations/mail/google/callback', [MailController::class, 'callback'])->middleware('throttle:20,1,mail-callback');
 
 Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () {
     Route::prefix('website-leads')->group(function (): void {
-        Route::get('/capabilities', [\App\Http\Controllers\WebsiteLeads\WebsiteLeadController::class, 'capabilities']);
-        Route::get('/', [\App\Http\Controllers\WebsiteLeads\WebsiteLeadController::class, 'index'])->middleware('throttle:60,1,website-leads-read');
-        Route::get('/{id}', [\App\Http\Controllers\WebsiteLeads\WebsiteLeadController::class, 'show'])->whereNumber('id');
-        Route::patch('/{id}', [\App\Http\Controllers\WebsiteLeads\WebsiteLeadController::class, 'update'])->whereNumber('id')->middleware('throttle:30,1,website-leads-write');
+        Route::get('/capabilities', [WebsiteLeadController::class, 'capabilities']);
+        Route::get('/', [WebsiteLeadController::class, 'index'])->middleware('throttle:60,1,website-leads-read');
+        Route::get('/{id}', [WebsiteLeadController::class, 'show'])->whereNumber('id');
+        Route::patch('/{id}', [WebsiteLeadController::class, 'update'])->whereNumber('id')->middleware('throttle:30,1,website-leads-write');
     });
     Route::prefix('integrations/mail')->group(function (): void {
         Route::get('/capabilities', [MailController::class, 'capabilities']);

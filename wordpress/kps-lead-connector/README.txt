@@ -1,4 +1,4 @@
-KPS Lead Connector — STAGING ONLY — version 0.1.0
+KPS Lead Connector — STAGING ONLY — version 0.1.1
 
 Scope
 This package listens only to the explicit kps_consultation_recorded action after the

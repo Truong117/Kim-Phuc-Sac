@@ -14,12 +14,13 @@ use App\Services\Mail\MailConfiguration;
 use App\Services\Mail\MailOutbox;
 use App\Services\Social\Analytics\FacebookAnalyticsSync;
 use App\Services\Social\Analytics\FacebookSamplingDispatcher;
+use App\Services\WebsiteLeads\WebsiteLeadMailer;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 
-Artisan::command('website-leads:process {--limit=3}', function (\App\Services\WebsiteLeads\WebsiteLeadMailer $mailer): void {
+Artisan::command('website-leads:process {--limit=3}', function (WebsiteLeadMailer $mailer): void {
     $this->info('Processed website mail: '.$mailer->processPending((int) $this->option('limit')));
 })->purpose('Process due website consultation mail; ambiguous sends require review');
 
