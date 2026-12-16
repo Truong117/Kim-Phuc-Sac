@@ -31,8 +31,8 @@ class AuthorizationSeederTest extends TestCase
             'description' => 'Hỗ trợ Giám đốc điều hành, rà soát kế hoạch và quản lý nghiệp vụ nội bộ.',
             'is_system' => true,
         ]);
-        $this->assertDatabaseCount('permissions', 42);
-        $this->assertDatabaseCount('role_permissions', 197);
+        $this->assertDatabaseCount('permissions', 45);
+        $this->assertDatabaseCount('role_permissions', 208);
 
         $this->assertDatabaseCount('users', 0);
         $this->assertDatabaseCount('departments', 0);
@@ -46,14 +46,14 @@ class AuthorizationSeederTest extends TestCase
         $this->seed(AuthorizationSeeder::class);
 
         $expectedGrantCounts = [
-            'OWNER' => 41,
-            'ADMIN' => 42,
+            'OWNER' => 44,
+            'ADMIN' => 45,
             'EXECUTIVE_ASSISTANT' => 37,
             'HR_MANAGER' => 12,
             'DEPARTMENT_MANAGER' => 9,
             'OFFICE_STAFF' => 5,
-            'SALES_MANAGER' => 16,
-            'SALES_STAFF' => 12,
+            'SALES_MANAGER' => 19,
+            'SALES_STAFF' => 14,
             'KPS_SPA_MANAGER' => 14,
             'KPS_SPA_STAFF' => 9,
         ];

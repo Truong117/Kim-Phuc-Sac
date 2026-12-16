@@ -1,0 +1,7 @@
+{
+  "status": "passed",
+  "text_or_decompressed_archive_entries_checked": 14,
+  "private_user_recipient_literal_present": false,
+  "permitted_identifiers": "public business sender and synthetic fixture/example URL identifiers only",
+  "private_server_configuration_not_read": true
+}
