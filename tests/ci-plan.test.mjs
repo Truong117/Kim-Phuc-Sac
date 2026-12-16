@@ -49,7 +49,7 @@ test("registry covers every isolated UI spec once, and each selected file exists
   const isolated = readdirSync(path.join(repo, "e2e"))
     .filter((file) => file.endsWith("-ui.spec.ts"))
     .sort();
-  assert.equal(browserSpecs.length, 26);
+  assert.equal(browserSpecs.length, 27);
   assert.equal(new Set(browserSpecs).size, browserSpecs.length);
   assert.deepEqual([...browserSpecs].sort(), isolated);
   assert.ok(Object.isFrozen(browserSpecs));

@@ -28,5 +28,6 @@ export const browserSpecs = Object.freeze([
   "mail-history-ui.spec.ts",
   "report-automation-monitor-ui.spec.ts",
   "reminder-mail-test-ui.spec.ts",
+  "website-leads-ui.spec.ts",
   criticalSmokeSpec,
 ]);
