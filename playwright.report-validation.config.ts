@@ -28,6 +28,7 @@ export default defineConfig({
     env: {
       VITE_API_BASE_URL: "/",
       VITE_SPA_UI_PREVIEW_ENABLED: process.env.SPA_UI_TEST_ENABLED ?? "true",
+      VITE_WEBSITE_LEADS_ENABLED: "true",
     },
     reuseExistingServer: !process.env.CI,
   },

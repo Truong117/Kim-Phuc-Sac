@@ -184,6 +184,91 @@ test("report pages and domain services include every related reader, while unkno
   }
 });
 
+test("mail credentials, social token handling and paid AI retain the full gate before domain selection", () => {
+  for (const file of [
+    "backend/app/Services/Mail/MailConnectionService.php",
+    "backend/app/Services/Mail/Gmail/GmailConfiguration.php",
+    "backend/app/Services/Mail/Gmail/GmailApiTransport.php",
+    "backend/app/Services/Mail/Gmail/GmailOAuthProvider.php",
+    "backend/app/Services/Mail/Gmail/GmailTokenStore.php",
+    "backend/app/Services/Mail/MailOutbox.php",
+    "backend/app/Services/Integrations/IntegrationUrl.php",
+    "backend/app/Services/Social/FacebookApiException.php",
+    "backend/app/Services/Social/FacebookMetricsClient.php",
+    "backend/app/Services/Social/FacebookPostSampler.php",
+    "backend/app/Services/Social/SocialMetricsSync.php",
+    "backend/app/Services/Social/Analytics/FacebookAnalyticsAi.php",
+    "backend/app/Services/Social/Analytics/FacebookAnalyticsSync.php",
+    "backend/app/Http/Controllers/Integrations/MailController.php",
+    "backend/app/Http/Controllers/Integrations/IntegrationController.php",
+    "backend/app/Http/Controllers/Integrations/SocialMetricsController.php",
+    "backend/app/Http/Controllers/Integrations/FacebookAnalyticsController.php",
+    "backend/app/Http/Requests/Integrations/SaveIntegrationRequest.php",
+    "backend/app/Models/MailConnection.php",
+    "backend/app/Models/MailMessage.php",
+    "backend/app/Models/SocialConnection.php",
+    "backend/app/Models/IntegrationEntry.php",
+    "backend/app/Models/FacebookAnalyticsAnalysis.php",
+    "backend/app/Jobs/AnalyzeFacebookAnalytics.php",
+    "src/services/mailService.ts",
+    "src/services/integrationService.ts",
+    "src/services/facebookAnalyticsService.ts",
+    "src/components/mail/MailWorkspace.tsx",
+    "src/components/integrations/SocialConnectionForm.tsx",
+    "src/components/integrations/SocialMetricsPanel.tsx",
+    "src/components/integrations/IntegrationDialog.tsx",
+    "src/components/integrations/model.ts",
+    "src/components/social-analytics/AnalyticsAiPanel.tsx",
+    "src/pages/SocialAnalytics/FacebookAnalytics.tsx",
+  ]) {
+    assert.ok(existsSync(path.join(repo, file)), file);
+    for (const input of [
+      pr({ files: [file] }),
+      hotfix({ files: [file] }),
+      hotfix({ baseRef: "main", headRef: "staging", files: [file] }),
+      pr({
+        eventName: "push",
+        headRef: "staging",
+        verifiedMerge: true,
+        files: [file],
+      }),
+    ]) {
+      const plan = planCi(input);
+      assert.equal(plan.mode, "full", file);
+      assert.deepEqual(plan.files, browserSpecs, file);
+      assert.deepEqual(plan.shards, [1, 2, 3, 4], file);
+      assert.equal(plan.container_required, true, file);
+      assert.equal(plan.background_full, false, file);
+    }
+  }
+  // New implementations in these security-owning namespaces also fail closed.
+  for (const file of [
+    "backend/app/Services/Mail/NewDeliveryClient.php",
+    "backend/app/Services/Social/NewExternalClient.php",
+    "backend/app/Services/Integrations/NewConnection.php",
+    "backend/app/Http/Controllers/Integrations/NewConnectionController.php",
+    "backend/app/Http/Requests/Integrations/NewConnectionRequest.php",
+  ])
+    assert.equal(planCi(hotfix({ files: [file] })).mode, "full", file);
+});
+
+test("neighboring mail, integration and analytics presentation stays targeted", () => {
+  for (const file of [
+    "backend/app/Services/Mail/MailPresentation.php",
+    "src/components/mail/MailBodyPreview.tsx",
+    "src/components/mail/MailHistory.tsx",
+    "src/components/integrations/IntegrationTable.tsx",
+    "src/components/social-analytics/FacebookTrackingIssues.tsx",
+  ]) {
+    assert.ok(existsSync(path.join(repo, file)), file);
+    const plan = planCi(hotfix({ files: [file] }));
+    assert.equal(plan.mode, "hotfix", file);
+    assert.ok(plan.files.includes(criticalSmokeSpec), file);
+    assert.ok(plan.files.length < browserSpecs.length, file);
+    assert.equal(plan.background_full, true, file);
+  }
+});
+
 test("mapped backend runtime changes keep container validation in targeted, hotfix and postmerge plans", () => {
   const file = "backend/app/Services/Spa/SpaCatalogService.php";
   for (const input of [
@@ -783,7 +868,12 @@ test("CLI only treats an explicit checked hotfix marker as opt-in and never enab
   };
   for (const { body, fork = false, expected } of [
     { body: "Change summary\n\n- [x] CI hotfix\n", expected: "hotfix" },
-    { body: "\t-  [X]\tCI hotfix \r\n", expected: "hotfix" },
+    { body: "   -  [X]\tCI hotfix \r\n", expected: "hotfix" },
+    { body: "\t-  [X]\tCI hotfix \r\n", expected: "targeted" },
+    { body: "    - [x] CI hotfix", expected: "targeted" },
+    { body: "<!--\n- [x] CI hotfix\n-->", expected: "targeted" },
+    { body: "<!-- hidden -->- [x] CI hotfix", expected: "targeted" },
+    { body: "<pre>\n- [x] CI hotfix\n</pre>", expected: "targeted" },
     { body: "- [ ] CI hotfix", expected: "targeted" },
     {
       body: "Please enable - [x] CI hotfix for this change.",
@@ -845,6 +935,19 @@ test("hotfix Markdown scanner requires a matching fence and ignores unchecked, q
     "```markdown\n~~~\n- [x] CI hotfix\n```",
     "```markdown\n- [x] CI hotfix\n```",
     "~~~md\n- [X] CI hotfix\n~~~",
+    "<!--\n- [x] CI hotfix\n-->",
+    "<!--\n```\n-->\n    - [x] CI hotfix",
+    "<!-- hidden -->- [x] CI hotfix",
+    "<!-- hidden\n--> - [x] CI hotfix",
+    "<!-- one --> <!-- two\n- [x] CI hotfix\n-->",
+    "- [x] CI hotfix <!-- hidden -->",
+    "    - [x] CI hotfix",
+    "\t- [x] CI hotfix",
+    " \t- [x] CI hotfix",
+    "<pre>\n- [x] CI hotfix\n</pre>",
+    "<SCRIPT type='text/plain'>\n- [x] CI hotfix\n</SCRIPT>",
+    "<style>\n- [x] CI hotfix\n</style>",
+    "<textarea>\n- [x] CI hotfix\n</textarea>",
   ]) {
     assert.equal(hasHotfixCheckbox(body), false, String(body));
   }
@@ -852,6 +955,15 @@ test("hotfix Markdown scanner requires a matching fence and ignores unchecked, q
     "- [x] CI hotfix",
     " ```markdown\n- [x] CI hotfix\n````\n- [X] CI hotfix",
     "~~~~md\n- [x] CI hotfix\n~~~~~\n- [x] CI hotfix",
+    "   - [X]\tCI hotfix\t",
+    "<!-- hidden\n- [x] CI hotfix\n-->\n\n- [x] CI hotfix",
+    "```html\n<!--\n```\n- [x] CI hotfix",
+    "```html<!--\n- [x] CI hotfix\n```\n- [x] CI hotfix",
+    "<!-- ```\n-->\n- [x] CI hotfix",
+    "<pre><!--\n- [x] CI hotfix\n</pre>\n- [x] CI hotfix",
+    "    <!--\n\n- [x] CI hotfix",
+    "\t<!--\n\n- [x] CI hotfix",
+    "<!-- hidden\n    -->\n- [x] CI hotfix",
   ])
     assert.equal(hasHotfixCheckbox(body), true, body);
 });

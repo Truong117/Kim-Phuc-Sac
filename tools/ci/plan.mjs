@@ -57,6 +57,14 @@ const configFile =
 const sharedReportingPath =
   /^src\/(?:components\/reports\/|(?:pages|components)\/ai\/|(?:utils|types|hooks)\/[^/]*report[^/]*\.(?:ts|tsx)$|services\/(?:ai[^/]*|workReportAnalysisService|dailyDocumentService)\.ts$|hooks\/(?:useAi[^/]*|useDailyDocuments)\.ts$|types\/dailyDocument\.ts$|utils\/(?:analysisRegeneration|workAnalysisRoute|nextDayPlan|syncReportTextAreas)\.ts$)/i;
 
+// Mail/social services own credentials, delivery and paid AI outside Services/AI.
+// Keep that boundary (including new services) full; pure mail presentation and
+// neighboring display components can still use their domain suites.
+const sensitiveIntegrationPath =
+  /^backend\/app\/(?:Services\/(?:Mail\/(?!MailPresentation\.php$)|Social\/|Integrations\/)|Http\/(?:Controllers|Requests)\/Integrations\/|Models\/(?:MailConnection|MailMessage|SocialConnection|IntegrationEntry|FacebookAnalyticsAnalysis)\.php$|Jobs\/AnalyzeFacebookAnalytics\.php$)/i;
+const sensitiveIntegrationUi =
+  /^src\/(?:services\/(?:mailService|facebookAnalyticsService|integrationService)\.ts|components\/(?:mail\/MailWorkspace\.tsx|integrations\/(?:SocialConnectionForm\.tsx|SocialMetricsPanel\.tsx|IntegrationDialog\.tsx|model\.ts)|social-analytics\/AnalyticsAiPanel\.tsx)|pages\/SocialAnalytics\/FacebookAnalytics\.tsx)$/i;
+
 const reportDomainNames = new Set([
   "reportservice",
   "personalreportservice",
@@ -264,6 +272,8 @@ export function planCi(input) {
         sharedPath.test(file) ||
         sharedFile.test(file) ||
         sharedReportingPath.test(file) ||
+        sensitiveIntegrationPath.test(file) ||
+        sensitiveIntegrationUi.test(file) ||
         configFile.test(file),
     )
   )
@@ -412,9 +422,11 @@ export function parseNumstat(output) {
 export function hasHotfixCheckbox(body) {
   if (typeof body !== "string") return false;
   let fence;
+  let comment = false;
+  let rawBlock;
   for (const line of body.split(/\r?\n/)) {
     if (fence) {
-      const closing = /^[\t ]*(`{3,}|~{3,})[\t ]*$/.exec(line)?.[1];
+      const closing = /^ {0,3}(`{3,}|~{3,})[\t ]*$/.exec(line)?.[1];
       if (
         closing &&
         closing[0] === fence.character &&
@@ -423,12 +435,36 @@ export function hasHotfixCheckbox(body) {
         fence = undefined;
       continue;
     }
-    const opening = /^[\t ]*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (opening) {
-      fence = { character: opening[0], length: opening.length };
+    if (rawBlock) {
+      if (new RegExp(`</${rawBlock}\\s*>`, "i").test(line))
+        rawBlock = undefined;
       continue;
     }
-    if (/^[\t ]*-[\t ]+\[[xX]\][\t ]+CI hotfix[\t ]*$/.test(line)) return true;
+    if (!comment) {
+      if (/^(?: {4}| {0,3}\t)/.test(line)) continue;
+      const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (opening) {
+        fence = { character: opening[0], length: opening.length };
+        continue;
+      }
+      const rawOpening = /^ {0,3}<(pre|script|style|textarea)(?=[\t >])/i.exec(
+        line,
+      )?.[1];
+      if (rawOpening) {
+        if (!new RegExp(`</${rawOpening}\\s*>`, "i").test(line))
+          rawBlock = rawOpening;
+        continue;
+      }
+    }
+    // Comments cannot start inside fenced/raw code, and comment text cannot
+    // open a fence. Ignore the whole comment-containing line, including any
+    // trailing marker, rather than manufacturing a checkbox by stripping HTML.
+    if (comment || line.includes("<!--") || line.includes("-->")) {
+      for (const marker of line.matchAll(/<!--|-->/g))
+        comment = marker[0] === "<!--";
+      continue;
+    }
+    if (/^ {0,3}-[\t ]+\[[xX]\][\t ]+CI hotfix[\t ]*$/.test(line)) return true;
   }
   return false;
 }

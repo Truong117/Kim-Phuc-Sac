@@ -17,9 +17,9 @@ branch policy. No branch protection, deployment or application behavior is chang
 | Unverified/direct/forced push or manual Run workflow                | Full regression                                                                        | Full backend tests and image validation                                       |
 
 The complete isolated suite is registered once in
-`tools/ci/browser-suites.mjs`: 26 files / 296 cases at introduction. Each CI shard
+`tools/ci/browser-suites.mjs`: 27 files / 303 cases at this revision. Each CI shard
 uses one Chromium worker. `fullyParallel` balances independent tests across four
-shards (74 cases each at introduction); the other E2E configuration that uses a
+shards (75–76 cases each at this revision); the other E2E configuration that uses a
 real local backend is unchanged. All isolated APIs are mocked. These jobs do not
 call an AI provider or send real mail.
 
@@ -67,6 +67,10 @@ visible and must be investigated/fixed or the hotfix reverted. Do not add the
 extended jobs as required checks if the faster hotfix lane is desired; the
 existing stable required checks continue to validate the foreground gate.
 
+The checkbox must be a standalone rendered list item. Markers inside HTML
+comments, fenced or indented code examples, and raw HTML code blocks do not opt
+into the hotfix lane.
+
 ## Avoid duplicate full runs after merge
 
 The push verifier requires an exact associated merged PR, the same source and
@@ -91,9 +95,11 @@ node node_modules/@playwright/test/cli.js test --config playwright.report-valida
 node node_modules/@playwright/test/cli.js test --config playwright.report-validation.config.ts --shard=1/4
 ```
 
-The default local browser command uses Vite dev. To exercise the shared-build
+The default local browser command uses Vite dev and enables the website-leads
+preview flag alongside the SPA preview flag so the shared registry is runnable.
+To exercise the shared-build
 path, build with `VITE_API_BASE_URL=/` and
-`VITE_SPA_UI_PREVIEW_ENABLED=true`, then set `CI_BROWSER_PREBUILT=true` for the
+`VITE_SPA_UI_PREVIEW_ENABLED=true` and `VITE_WEBSITE_LEADS_ENABLED=true`, then set `CI_BROWSER_PREBUILT=true` for the
 browser command. No production credentials are required. `Run workflow` always
 requests the full suite when a manual complete regression is needed.
 
