@@ -124,6 +124,7 @@ jobs:
         env:
           VITE_API_BASE_URL: /
           VITE_SPA_UI_PREVIEW_ENABLED: "true"
+          VITE_WEBSITE_LEADS_ENABLED: "true"
       - name: Share this run's tested frontend build
         uses: actions/upload-artifact@v4
         with:
