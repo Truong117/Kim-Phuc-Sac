@@ -129,7 +129,7 @@ class ReportHolidaysTest extends TestCase
             $this->assertDatabaseHas('role_permissions', (array) $grant);
         }
         $this->assertDatabaseCount('role_permissions', $original->count() + 5);
-        $this->assertDatabaseCount('permissions', 42);
+        $this->assertDatabaseCount('permissions', 45);
     }
 
     public function test_create_update_toggle_and_audit_are_durable_and_versioned(): void

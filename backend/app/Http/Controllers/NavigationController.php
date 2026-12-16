@@ -10,6 +10,7 @@ use App\Services\ReportParticipationService;
 use App\Services\Social\Analytics\FacebookAnalyticsAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 class NavigationController extends Controller
 {
@@ -20,6 +21,7 @@ class NavigationController extends Controller
         'tasks' => 'tasks.view',
         'weekly-plans' => 'weekly_plans.view',
         'customers' => 'customers.view',
+        'website-leads' => 'leads.website.view',
         'products' => 'products.view',
         'orders' => 'orders.view',
         'ai.dashboard' => 'ai.dashboard.view',
@@ -47,6 +49,9 @@ class NavigationController extends Controller
             }
 
             $isAllowed = $authorization->allows($user, $permission);
+            if ($navigationKey === 'website-leads') {
+                $isAllowed = $isAllowed && config('website_leads.enabled') && Schema::hasTable('website_leads') && Schema::hasTable('website_lead_routes');
+            }
             if ($navigationKey === 'ai.insights') {
                 $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
                     && $authorization->allows($user, 'reports.view');
