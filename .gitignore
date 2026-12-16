@@ -27,3 +27,6 @@ playwright-report/
 *.njsproj
 *.sln
 *.sw?
+
+# Per-run CI plans and browser timing reports
+/.ci/
