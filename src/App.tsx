@@ -45,6 +45,7 @@ const FacebookAnalytics = lazy(
   () => import("./pages/SocialAnalytics/FacebookAnalytics"),
 );
 const CrmCustomers = lazy(() => import("./pages/Customers/CrmCustomers"));
+const WebsiteLeads = lazy(() => import("./pages/WebsiteLeads/WebsiteLeads"));
 const SpaLayout = lazy(() => import("./features/spa/components/SpaLayout"));
 const SpaCustomers = lazy(() => import("./pages/Spa/SpaCustomers"));
 const SpaReception = lazy(() => import("./pages/Spa/SpaReception"));
@@ -120,6 +121,18 @@ export default function App() {
                 <Route path="/account" element={<Account />} />
 
                 {/* KPS Modules */}
+                <Route
+                  element={<AuthorizationRoute navigationKey="website-leads" />}
+                >
+                  <Route
+                    path="/website-leads/:id?"
+                    element={
+                      <Suspense fallback={<AuthLoadingScreen />}>
+                        <WebsiteLeads />
+                      </Suspense>
+                    }
+                  />
+                </Route>
                 <Route path="/reports/new" element={<NewReport />} />
                 <Route path="/reports/makeup/new" element={<MakeupReport />} />
                 <Route

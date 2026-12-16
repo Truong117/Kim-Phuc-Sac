@@ -5,6 +5,7 @@ export const navigationKeys = [
   "tasks",
   "weekly-plans",
   "customers",
+  "website-leads",
   "products",
   "orders",
   "ai.dashboard",

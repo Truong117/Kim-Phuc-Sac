@@ -1,6 +1,7 @@
 import BrandMark from "@/components/common/BrandMark";
 import { useSidebar } from "@/context/SidebarContext";
 import { useAuthorization } from "@/hooks/useAuthorization";
+import { websiteLeadsEnabled } from "@/services/websiteLeadService";
 import {
   AiIcon,
   BoxCubeIcon,
@@ -93,6 +94,14 @@ const navGroups: NavGroup[] = [
   {
     labelKey: "business",
     items: [
+      {
+        enabled: websiteLeadsEnabled,
+        navigationKey: "website-leads",
+        nameKey: "websiteLeads",
+        icon: <ChatIcon fontSize={24} />,
+        path: "/website-leads",
+        matchChildren: true,
+      },
       {
         navigationKey: "customers",
         nameKey: "customers",

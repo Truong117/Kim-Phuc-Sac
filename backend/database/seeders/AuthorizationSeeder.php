@@ -102,6 +102,7 @@ class AuthorizationSeeder extends Seeder
         }
 
         $this->call(ReportHolidayPermissionSeeder::class);
+        $this->call(WebsiteLeadPermissionSeeder::class);
     }
 
     /**
