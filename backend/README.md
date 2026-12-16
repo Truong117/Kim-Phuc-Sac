@@ -99,6 +99,8 @@ Expected response:
 
 ### Optional WordPress consultation integration
 
+Render terminates public HTTPS before this image's HTTP Caddy listener. For signed WordPress ingress only, opt in with `KPS_WEBSITE_LEADS_TRUST_RENDER_PROXY=true`, pin `KPS_WEBSITE_LEADS_RENDER_HOST` to the exact service `*.onrender.com` hostname, and set `KPS_WEBSITE_LEADS_TRUSTED_PROXIES` to the independently verified proxy IP/CIDR list. The default is off with no trusted hops. The middleware accepts only exact `X-Forwarded-Proto: https` from a matching hop on the pinned ingress host, trusts no forwarded host/client-IP headers, and restores proxy state after each request. Wildcards and zero-prefix catch-all networks are rejected. Keep the HTTPS guard enabled.
+
 The integration defaults to disabled. Apply only `2026_12_15_000000_create_website_leads.php` to the independently verified target, then run the additive `WebsiteLeadPermissionSeeder`; do not reseed all permissions during a release. Configure the `KPS_WEBSITE_LEADS_*` values from the environment examples. The secret must be at least 32 characters and must differ by environment.
 
 The fixed organization/source and current employee eligibility are resolved on the server. The signed WordPress `status` and `configure` actions expose only eligible recipients; route changes use `expected_revision` and never reassign previously assigned leads. Requests without an eligible owner are retained in `waiting_assignment` and assigned when a valid route is configured.
