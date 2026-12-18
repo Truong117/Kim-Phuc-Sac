@@ -236,6 +236,14 @@ test("list opens a lead without changing care status", async ({ page }) => {
 test("bell opens matching lead and only marks notification read", async ({
   page,
 }) => {
+  const renderErrors: string[] = [];
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      message.text().includes("Cannot update a component")
+    )
+      renderErrors.push(message.text());
+  });
   const state = await setup(page);
   await page.goto("/website-leads");
   await page.getByRole("button", { name: /Mở thông báo/ }).click();
@@ -244,6 +252,7 @@ test("bell opens matching lead and only marks notification read", async ({
     .click();
   await expect(page).toHaveURL(/\/website-leads\/17$/);
   await expect(page.getByLabel("Trạng thái tư vấn")).toHaveValue("NEW");
+  expect(renderErrors).toEqual([]);
   expect(state.updates()).toBe(0);
 });
 
