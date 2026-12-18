@@ -17,767 +17,220 @@ import {
   browserSpecs,
   criticalSmokeSpec,
 } from "../tools/ci/browser-suites.mjs";
-import {
-  hasHotfixCheckbox,
-  inputFromEvent,
-  parseNameStatus,
-  parseNumstat,
-  planCi,
-} from "../tools/ci/plan.mjs";
+import { inputFromEvent, planCi } from "../tools/ci/plan.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const planner = fileURLToPath(new URL("../tools/ci/plan.mjs", import.meta.url));
-const pr = (overrides = {}) => ({
+const sha = (digit) => digit.repeat(40);
+const proof = () => ({
+  run_id: 108,
+  commit: sha("2"),
+  tree: sha("4"),
+  event: "push",
+});
+const promotion = (patch = {}) => ({
   eventName: "pull_request",
-  baseRef: "staging",
-  headRef: "feature/spa",
+  baseRef: "main",
+  headRef: "staging",
   sameRepo: true,
-  labels: [],
-  files: ["src/features/spa/presentation.ts"],
-  ...overrides,
-});
-const hotfix = (overrides = {}) =>
-  pr({
-    headRef: "hotfix/spa-display",
-    labels: ["ci:hotfix"],
-    changedLines: 40,
-    hasBinaryChanges: false,
-    ...overrides,
-  });
-
-test("registry covers every isolated UI spec once, and each selected file exists", () => {
-  const isolated = readdirSync(path.join(repo, "e2e"))
-    .filter((file) => file.endsWith("-ui.spec.ts"))
-    .sort();
-  assert.equal(browserSpecs.length, 27);
-  assert.equal(new Set(browserSpecs).size, browserSpecs.length);
-  assert.deepEqual([...browserSpecs].sort(), isolated);
-  assert.ok(Object.isFrozen(browserSpecs));
-  assert.ok(browserSpecs.includes(criticalSmokeSpec));
-  for (const input of [
-    pr(),
-    hotfix(),
-    pr({ baseRef: "main" }),
-    { eventName: "workflow_dispatch" },
-    pr({ eventName: "push", headRef: "staging", verifiedMerge: true }),
-    pr({ files: ["docs/contributing.md"] }),
-  ]) {
-    const plan = planCi(input);
-    assert.ok(plan.files.length > 0);
-    assert.ok(plan.files.includes(criticalSmokeSpec));
-    assert.equal(plan.total_shards, plan.shards.length);
-    for (const spec of plan.files)
-      assert.ok(existsSync(path.join(repo, "e2e", spec)), spec);
-  }
-});
-
-test("staging feature changes select their suites and critical smoke", () => {
-  const plan = planCi(pr());
-  assert.equal(plan.mode, "targeted");
-  assert.deepEqual(plan.files, ["spa-ui.spec.ts", criticalSmokeSpec]);
-  assert.deepEqual(plan.shards, [1]);
-  assert.equal(plan.container_required, false);
-  assert.equal(plan.backend_smoke, false);
-  assert.equal(plan.background_full, false);
-  const combined = planCi(
-    pr({
-      files: ["src/features/spa/presentation.ts", "src/services/crmService.ts"],
-    }),
-  );
-  assert.deepEqual(combined.shards, [1, 2]);
-  assert.ok(combined.files.includes("crm-ui.spec.ts"));
-  assert.ok(combined.files.includes("report-validation-ui.spec.ts"));
-});
-
-test("the same recognized backend feature includes browser contract coverage", () => {
-  for (const file of [
-    "backend/app/Http/Controllers/Spa/SpaBookingController.php",
-    "backend/app/Services/Spa/SpaCatalogService.php",
-    "backend/tests/Feature/SpaBookingTest.php",
-  ]) {
-    const plan = planCi(pr({ files: [file] }));
-    assert.equal(plan.mode, "targeted", file);
-    assert.ok(plan.files.includes("spa-ui.spec.ts"), file);
-    assert.equal(
-      plan.container_required,
-      file.startsWith("backend/app/"),
-      file,
-    );
-  }
-  assert.equal(
-    planCi(pr({ files: ["backend/app/Services/UnmappedService.php"] })).mode,
-    "full",
-  );
-});
-
-test("shared reporting consumers and paid AI entrypoints always retain full coverage", () => {
-  for (const file of [
-    "src/utils/reportPresentation.ts",
-    "src/components/reports/WeeklyWordExport.tsx",
-    "src/components/reports/ReportPeriodPicker.tsx",
-    "src/utils/reportPeriod.ts",
-    "src/utils/reportSales.ts",
-    "src/types/reports.ts",
-    "src/types/reportedSales.ts",
-    "src/types/workReportAnalysis.ts",
-    "src/types/personalWeeklyReport.ts",
-    "src/hooks/useWorkReportDraft.ts",
-    "src/hooks/useWorkReportAnalysis.ts",
-    "src/utils/analysisRegeneration.ts",
-    "src/utils/workAnalysisRoute.ts",
-    "src/services/workReportAnalysisService.ts",
-    "src/services/dailyDocumentService.ts",
-    "src/hooks/useDailyDocuments.ts",
-    "src/types/dailyDocument.ts",
-    "src/pages/AI/WorkReportInsights.tsx",
-    "src/pages/AI/DailyDocuments.tsx",
-    "src/components/ai/WorkAnalysisResult.tsx",
-    "src/components/ai/DailyDocumentResult.tsx",
-    "src/services/aiDailyReportService.ts",
-    "backend/app/Services/ReportScopeService.php",
-    "backend/app/Http/Controllers/AI/DailyDocumentController.php",
-    "backend/app/Http/Controllers/AI/WorkReportAnalysisController.php",
-    "backend/app/Models/WorkReportAnalysis.php",
-  ]) {
-    assert.ok(existsSync(path.join(repo, file)), file);
-    for (const input of [
-      pr({ files: [file] }),
-      hotfix({ files: [file] }),
-      pr({
-        eventName: "push",
-        headRef: "staging",
-        verifiedMerge: true,
-        files: [file],
-      }),
-    ]) {
-      const plan = planCi(input);
-      assert.equal(plan.mode, "full", file);
-      assert.deepEqual(plan.files, browserSpecs, file);
-      assert.equal(plan.background_full, false, file);
-    }
-  }
-});
-
-test("report pages and domain services include every related reader, while unknown report names fail closed", () => {
-  for (const file of [
-    "src/pages/Reports/ReportHistory.tsx",
-    "src/services/reportService.ts",
-    "backend/app/Services/WorkReportService.php",
-  ]) {
-    const plan = planCi(pr({ files: [file] }));
-    assert.equal(plan.mode, "targeted", file);
-    for (const spec of [
-      "weekly-ai-reader-ui.spec.ts",
-      "daily-document-reader-ui.spec.ts",
-      "dashboard-weekly-reporting-ui.spec.ts",
-      "mail-compose-ui.spec.ts",
-      criticalSmokeSpec,
-    ])
-      assert.ok(plan.files.includes(spec), `${file}: ${spec}`);
-  }
-  for (const file of [
-    "src/services/reportUnknownService.ts",
-    "backend/app/Services/ReportUnknownService.php",
-    "src/utils/unmappedFormatting.ts",
-  ]) {
-    assert.equal(planCi(hotfix({ files: [file] })).mode, "full", file);
-  }
-});
-
-test("mail credentials, social token handling and paid AI retain the full gate before domain selection", () => {
-  for (const file of [
-    "backend/app/Services/Mail/MailConnectionService.php",
-    "backend/app/Services/Mail/Gmail/GmailConfiguration.php",
-    "backend/app/Services/Mail/Gmail/GmailApiTransport.php",
-    "backend/app/Services/Mail/Gmail/GmailOAuthProvider.php",
-    "backend/app/Services/Mail/Gmail/GmailTokenStore.php",
-    "backend/app/Services/Mail/MailOutbox.php",
-    "backend/app/Services/Integrations/IntegrationUrl.php",
-    "backend/app/Services/Social/FacebookApiException.php",
-    "backend/app/Services/Social/FacebookMetricsClient.php",
-    "backend/app/Services/Social/FacebookPostSampler.php",
-    "backend/app/Services/Social/SocialMetricsSync.php",
-    "backend/app/Services/Social/Analytics/FacebookAnalyticsAi.php",
-    "backend/app/Services/Social/Analytics/FacebookAnalyticsSync.php",
-    "backend/app/Http/Controllers/Integrations/MailController.php",
-    "backend/app/Http/Controllers/Integrations/IntegrationController.php",
-    "backend/app/Http/Controllers/Integrations/SocialMetricsController.php",
-    "backend/app/Http/Controllers/Integrations/FacebookAnalyticsController.php",
-    "backend/app/Http/Requests/Integrations/SaveIntegrationRequest.php",
-    "backend/app/Models/MailConnection.php",
-    "backend/app/Models/MailMessage.php",
-    "backend/app/Models/SocialConnection.php",
-    "backend/app/Models/IntegrationEntry.php",
-    "backend/app/Models/FacebookAnalyticsAnalysis.php",
-    "backend/app/Jobs/AnalyzeFacebookAnalytics.php",
-    "src/services/mailService.ts",
-    "src/services/integrationService.ts",
-    "src/services/facebookAnalyticsService.ts",
-    "src/components/mail/MailWorkspace.tsx",
-    "src/components/integrations/SocialConnectionForm.tsx",
-    "src/components/integrations/SocialMetricsPanel.tsx",
-    "src/components/integrations/IntegrationDialog.tsx",
-    "src/components/integrations/model.ts",
-    "src/components/social-analytics/AnalyticsAiPanel.tsx",
-    "src/pages/SocialAnalytics/FacebookAnalytics.tsx",
-  ]) {
-    assert.ok(existsSync(path.join(repo, file)), file);
-    for (const input of [
-      pr({ files: [file] }),
-      hotfix({ files: [file] }),
-      hotfix({ baseRef: "main", headRef: "staging", files: [file] }),
-      pr({
-        eventName: "push",
-        headRef: "staging",
-        verifiedMerge: true,
-        files: [file],
-      }),
-    ]) {
-      const plan = planCi(input);
-      assert.equal(plan.mode, "full", file);
-      assert.deepEqual(plan.files, browserSpecs, file);
-      assert.deepEqual(plan.shards, [1, 2, 3, 4], file);
-      assert.equal(plan.container_required, true, file);
-      assert.equal(plan.background_full, false, file);
-    }
-  }
-  // New implementations in these security-owning namespaces also fail closed.
-  for (const file of [
-    "backend/app/Services/Mail/NewDeliveryClient.php",
-    "backend/app/Services/Social/NewExternalClient.php",
-    "backend/app/Services/Integrations/NewConnection.php",
-    "backend/app/Http/Controllers/Integrations/NewConnectionController.php",
-    "backend/app/Http/Requests/Integrations/NewConnectionRequest.php",
-  ])
-    assert.equal(planCi(hotfix({ files: [file] })).mode, "full", file);
-});
-
-test("neighboring mail, integration and analytics presentation stays targeted", () => {
-  for (const file of [
-    "backend/app/Services/Mail/MailPresentation.php",
-    "src/components/mail/MailBodyPreview.tsx",
-    "src/components/mail/MailHistory.tsx",
-    "src/components/integrations/IntegrationTable.tsx",
-    "src/components/social-analytics/FacebookTrackingIssues.tsx",
-  ]) {
-    assert.ok(existsSync(path.join(repo, file)), file);
-    const plan = planCi(hotfix({ files: [file] }));
-    assert.equal(plan.mode, "hotfix", file);
-    assert.ok(plan.files.includes(criticalSmokeSpec), file);
-    assert.ok(plan.files.length < browserSpecs.length, file);
-    assert.equal(plan.background_full, true, file);
-  }
-});
-
-test("mapped backend runtime changes keep container validation in targeted, hotfix and postmerge plans", () => {
-  const file = "backend/app/Services/Spa/SpaCatalogService.php";
-  for (const input of [
-    pr({ files: [file] }),
-    hotfix({ files: [file] }),
-    pr({
-      eventName: "push",
-      headRef: "staging",
-      verifiedMerge: true,
-      files: [file],
-    }),
-  ]) {
-    assert.equal(planCi(input).container_required, true);
-  }
-  assert.equal(
-    planCi(pr({ files: ["backend/tests/Feature/SpaBookingTest.php"] }))
-      .container_required,
-    false,
-  );
-  for (const file of [
-    "backend/public/index.php",
-    "backend/resources/views/app.blade.php",
-  ])
-    assert.equal(planCi(pr({ files: [file] })).container_required, true);
-});
-
-test("main PR and manual runs retain all suites and four shards", () => {
-  for (const input of [
-    pr({ baseRef: "main", headRef: "staging" }),
-    pr({ baseRef: "main", headRef: "hotfix/display" }),
-    { eventName: "workflow_dispatch" },
-  ]) {
-    const plan = planCi(input);
-    assert.equal(plan.mode, "full");
-    assert.deepEqual(plan.files, browserSpecs);
-    assert.deepEqual(plan.shards, [1, 2, 3, 4]);
-    assert.equal(plan.container_required, true);
-  }
-});
-
-test("hotfix label is bounded by same-repository route, patch size and binary evidence", () => {
-  for (const input of [
-    hotfix(),
-    hotfix({ baseRef: "main", headRef: "staging" }),
-  ]) {
-    const plan = planCi(input);
-    assert.equal(plan.mode, "hotfix");
-    assert.equal(plan.background_full, true);
-    assert.deepEqual(plan.files, ["spa-ui.spec.ts", criticalSmokeSpec]);
-  }
-  for (const options of [
-    { sameRepo: false },
-    { headRef: "feature/spa" },
-    { changedLines: undefined },
-    { changedLines: 401 },
-    { changedLines: -1 },
-    { changedLines: 1.5 },
-    { hasBinaryChanges: true },
-    { hasBinaryChanges: undefined },
-    {
-      files: Array.from(
-        { length: 13 },
-        (_, i) => `src/features/spa/display${i}.ts`,
-      ),
-    },
-  ]) {
-    const plan = planCi(hotfix(options));
-    assert.equal(plan.mode, "targeted", JSON.stringify(options));
-    assert.equal(plan.background_full, false);
-  }
-  assert.equal(
-    planCi(hotfix({ baseRef: "main", headRef: "hotfix/spa" })).mode,
-    "full",
-  );
-  assert.equal(planCi(hotfix({ changedLines: 400 })).mode, "hotfix");
-  assert.equal(
-    planCi(
-      hotfix({
-        files: Array.from(
-          { length: 12 },
-          (_, i) => `src/features/spa/display${i}.ts`,
-        ),
-      }),
-    ).mode,
-    "hotfix",
-  );
-});
-
-test("high-risk and shared changes cannot use the hotfix escape hatch", () => {
-  const paths = [
-    "src/services/authService.ts",
-    "src/types/authorization.ts",
-    "backend/app/Services/KpsMembershipResolver.php",
-    "backend/app/Models/Permission.php",
-    "backend/app/Services/AI/AiGateway.php",
-    "backend/app/Services/AI/ReportGenerator.php",
-    "src/utils/aiWallet.ts",
-    "backend/app/Models/AiBudgetPeriod.php",
-    "backend/app/Services/LeaseStore.php",
-    "backend/app/Services/RetrySpendingGuard.php",
-    "src/services/aiCostService.ts",
-    "src/App.tsx",
-    "src/main.tsx",
-    "src/layout/AppLayout.tsx",
-    "src/locales/en/common.json",
-    "src/i18n/index.ts",
-    "src/components/ui/button/Button.tsx",
-    "src/components/form/Label.tsx",
-    "src/services/apiClient.ts",
-    "src/hooks/useModal.ts",
-    "src/index.css",
-    "src/icons/index.ts",
-    "package-lock.json",
-    "backend/composer.json",
-    "backend/Dockerfile",
-    "backend/config/queue.php",
-    "backend/routes/api.php",
-    "backend/database/migrations/new_table.php",
-    ".github/workflows/ci.yml",
-    "tools/ci/plan.mjs",
-    "deployment/vercel-config.mjs",
-    "vite.config.ts",
-    "AGENTS.md",
-    "backend/app/Policies/ReportPolicy.php",
-    "docs/security.md",
-  ];
-  for (const file of paths) {
-    for (const input of [
-      hotfix({ files: [file] }),
-      pr({
-        eventName: "push",
-        headRef: "staging",
-        verifiedMerge: true,
-        files: [file],
-      }),
-    ]) {
-      const plan = planCi(input);
-      assert.equal(plan.mode, "full", file);
-      assert.equal(plan.background_full, false, file);
-    }
-  }
-});
-
-test("unknown paths and malformed events fail closed with no empty selection", () => {
-  for (const input of [
-    null,
-    {},
-    pr({ files: [] }),
-    pr({ files: undefined }),
-    pr({ eventName: "pull_request_target" }),
-    pr({ baseRef: "other" }),
-    pr({ sameRepo: undefined }),
-    pr({ labels: [{ name: "ci:hotfix" }] }),
-    pr({ files: ["../src/features/spa/presentation.ts"] }),
-    pr({ files: ["C:/outside.ts"] }),
-    pr({ files: ["src/features/spa/\u0000file.ts"] }),
-    pr({ files: ["src/new-feature.ts"] }),
-    hotfix({ files: ["backend/app/Services/Unknown.php"] }),
-    pr({ files: ["src/pages/WeeklyPlans/WeeklyPlanList.tsx"] }),
-    pr({ files: ["e2e/auth.spec.ts"] }),
-    pr({ files: ["e2e/weekly-planning-v3.spec.ts"] }),
-    pr({ files: ["e2e/new-suite.spec.ts"] }),
-    pr({ files: ["e2e/helpers.ts"] }),
-    pr({ files: ["src/features/spa/presentation.ts", "unknown/file.ts"] }),
-  ]) {
-    const plan = planCi(input);
-    assert.equal(plan.mode, "full", JSON.stringify(input));
-    assert.deepEqual(plan.files, browserSpecs);
-  }
-});
-
-test("isolated E2E changes select the exact registered spec, plus smoke", () => {
-  for (const spec of browserSpecs) {
-    // Security-sensitive specs still require full regression.
-    const plan = planCi(pr({ files: [`e2e/${spec}`] }));
-    if (/cost/.test(spec)) assert.equal(plan.mode, "full");
-    else
-      assert.deepEqual(
-        plan.files,
-        browserSpecs.filter(
-          (file) => file === spec || file === criticalSmokeSpec,
-        ),
-      );
-  }
-});
-
-test("documentation and path normalization preserve a minimal nonempty gate", () => {
-  assert.deepEqual(
-    planCi(pr({ files: ["docs/contributing.md", "README.md"] })).files,
-    [criticalSmokeSpec],
-  );
-  const input = pr({
-    files: [
-      ".\\src\\features\\spa\\presentation.ts",
-      "src/features/spa/presentation.ts",
-    ],
-  });
-  const original = structuredClone(input);
-  assert.deepEqual(planCi(input).files, ["spa-ui.spec.ts", criticalSmokeSpec]);
-  assert.deepEqual(input, original, "pure planning must not mutate inputs");
-});
-
-test("only verified successful merged pushes can use postmerge smoke", () => {
-  for (const branch of ["staging", "main"]) {
-    for (const verifiedMerge of [undefined, false, "true"]) {
-      assert.equal(
-        planCi(
-          pr({
-            eventName: "push",
-            baseRef: branch,
-            headRef: branch,
-            verifiedMerge,
-          }),
-        ).mode,
-        "full",
-      );
-    }
-    const plan = planCi(
-      pr({
-        eventName: "push",
-        baseRef: branch,
-        headRef: branch,
-        verifiedMerge: true,
-      }),
-    );
-    assert.equal(plan.mode, "postmerge-smoke");
-    assert.deepEqual(plan.files, [criticalSmokeSpec]);
-    assert.deepEqual(plan.shards, [1]);
-    assert.equal(plan.backend_smoke, true);
-    assert.equal(plan.container_required, false);
-    assert.equal(plan.background_full, false);
-  }
-  assert.equal(
-    planCi(
-      pr({
-        eventName: "push",
-        baseRef: "main",
-        headRef: "staging",
-        verifiedMerge: true,
-      }),
-    ).mode,
-    "full",
-  );
-});
-
-test("NUL-delimited diff parsing retains both rename paths and deletions", () => {
-  const changes = parseNameStatus(
-    "M\0src/features/spa/display.ts\0R100\0src/services/authService.ts\0src/features/spa/renamed.ts\0D\0src/features/spa/old.ts\0",
-  );
-  assert.deepEqual(changes.files, [
-    "src/features/spa/display.ts",
-    "src/services/authService.ts",
-    "src/features/spa/renamed.ts",
-    "src/features/spa/old.ts",
-  ]);
-  assert.deepEqual(changes.deletedFiles, ["src/features/spa/old.ts"]);
-  assert.deepEqual(changes.renamedFiles, [
-    { from: "src/services/authService.ts", to: "src/features/spa/renamed.ts" },
-  ]);
-  assert.equal(planCi(hotfix(changes)).mode, "full");
-  assert.equal(
-    planCi(hotfix({ deletedFiles: ["src/features/spa/old.ts"] })).mode,
-    "full",
-  );
-  assert.equal(
-    planCi(
-      hotfix({
-        renamedFiles: [
-          { from: "src/features/spa/a.ts", to: "src/features/spa/b.ts" },
-        ],
-      }),
-    ).mode,
-    "full",
-  );
-  for (const output of ["R100\0old\0", "D\0", "T\0file\0", "M\tquoted-name\0"])
-    assert.throws(() => parseNameStatus(output));
-  assert.deepEqual(
-    parseNumstat("20\t10\tsrc/features/spa/space name.ts\0-\t-\timage.png\0"),
-    { changedLines: 30, hasBinaryChanges: true },
-  );
-  assert.throws(() => parseNumstat("not valid\0"));
-});
-
-function fixture(t) {
-  const cwd = mkdtempSync(path.join(os.tmpdir(), "kps-ci-plan-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => {
-    const run = spawnSync("git", args, { cwd, encoding: "utf8", shell: false });
-    assert.equal(run.status, 0, run.stderr);
-    return run.stdout.trim();
-  };
-  git("init", "--quiet");
-  mkdirSync(path.join(cwd, "src/features/spa"), { recursive: true });
-  const feature = path.join(cwd, "src/features/spa/presentation.ts");
-  writeFileSync(feature, "export const label = 'before';\n");
-  git("add", ".");
-  const commit = () =>
-    git(
-      "-c",
-      "user.name=CI Test",
-      "-c",
-      "user.email=ci@example.test",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "--quiet",
-      "-m",
-      "fixture",
-    );
-  commit();
-  const before = git("rev-parse", "HEAD");
-  writeFileSync(feature, "export const label = 'after';\n");
-  git("add", ".");
-  commit();
-  const after = git("rev-parse", "HEAD");
-  const tree = git("rev-parse", "HEAD^{tree}");
-  mkdirSync(path.join(cwd, "e2e"));
-  for (const spec of browserSpecs)
-    writeFileSync(path.join(cwd, "e2e", spec), "");
-  return { cwd, before, after, tree };
-}
-
-test("CLI derives verified push diffs and emits the exact workflow contract", (t) => {
-  const { cwd, before, after, tree } = fixture(t);
-  const eventPath = path.join(cwd, "event.json");
-  const outputPath = path.join(cwd, "output.txt");
-  const summaryPath = path.join(cwd, "summary.md");
-  writeFileSync(
-    eventPath,
-    JSON.stringify({ ref: "refs/heads/staging", before, after }),
-  );
-  const env = {
-    ...process.env,
-    GITHUB_EVENT_NAME: "push",
-    GITHUB_EVENT_PATH: eventPath,
-    GITHUB_SHA: after,
-    GITHUB_OUTPUT: outputPath,
-    GITHUB_STEP_SUMMARY: summaryPath,
-    CI_VERIFIED_MERGE: "true",
-    GITHUB_REPOSITORY: "kps/internal",
-  };
-  const run = spawnSync(process.execPath, [planner], {
-    cwd,
-    env,
-    encoding: "utf8",
-    shell: false,
-  });
-  assert.equal(run.status, 0, run.stderr);
-  const plan = JSON.parse(
-    readFileSync(path.join(cwd, ".ci/plan.json"), "utf8"),
-  );
-  assert.equal(plan.mode, "postmerge-smoke");
-  assert.deepEqual(plan.evidence, {
-    event_name: "push",
-    repository: "kps/internal",
-    pr_number: null,
-    base_sha: before,
-    head_sha: after,
-    tested_commit: after,
-    tested_tree: tree,
-    parents: [before],
-  });
-  const outputs = Object.fromEntries(
-    readFileSync(outputPath, "utf8")
-      .trim()
-      .split(/\r?\n/)
-      .map((line) => [
-        line.slice(0, line.indexOf("=")),
-        line.slice(line.indexOf("=") + 1),
-      ]),
-  );
-  assert.deepEqual(Object.keys(outputs), [
-    "mode",
-    "reason",
-    "matrix",
-    "total_shards",
-    "background_full",
-    "container_required",
-    "backend_smoke",
-  ]);
-  assert.deepEqual(JSON.parse(outputs.matrix), { shard: [1] });
-  assert.equal(outputs.backend_smoke, "true");
-  assert.match(readFileSync(summaryPath, "utf8"), /postmerge-smoke/);
-  assert.match(run.stdout, /CI plan: postmerge-smoke/);
-  const input = inputFromEvent(
-    { ref: "refs/heads/staging", before, after },
-    env,
-    cwd,
-  );
-  assert.equal(input.changedLines, 2);
-  assert.equal(input.hasBinaryChanges, false);
-  assert.deepEqual(input.files, ["src/features/spa/presentation.ts"]);
-});
-
-test("CLI never turns malformed events, zero-before pushes or missing git evidence into skips", (t) => {
-  const { cwd, before, after } = fixture(t);
-  const eventPath = path.join(cwd, "event.json");
-  const env = {
-    ...process.env,
-    GITHUB_EVENT_NAME: "push",
-    GITHUB_EVENT_PATH: eventPath,
-    GITHUB_SHA: after,
-    GITHUB_OUTPUT: "",
-    GITHUB_STEP_SUMMARY: "",
-    CI_VERIFIED_MERGE: "true",
-  };
-  for (const event of [
-    null,
-    {},
-    { ref: "refs/heads/main", before: "0".repeat(40), after },
-    { ref: "refs/heads/staging", before: "a".repeat(40), after },
-    { ref: "refs/heads/staging", before, after: "$(echo unsafe)" },
-  ]) {
-    writeFileSync(eventPath, JSON.stringify(event));
-    const run = spawnSync(process.execPath, [planner], {
-      cwd,
-      env,
-      encoding: "utf8",
-      shell: false,
-    });
-    assert.equal(run.status, 0, run.stderr);
-    const plan = JSON.parse(
-      readFileSync(path.join(cwd, ".ci/plan.json"), "utf8"),
-    );
-    assert.equal(plan.mode, "full", JSON.stringify(event));
-    assert.deepEqual(plan.files, browserSpecs);
-    assert.equal(plan.container_required, true);
-  }
-  writeFileSync(eventPath, "{bad json");
-  const malformed = spawnSync(process.execPath, [planner], {
-    cwd,
-    env,
-    encoding: "utf8",
-    shell: false,
-  });
-  assert.equal(malformed.status, 0);
-  assert.equal(
-    JSON.parse(readFileSync(path.join(cwd, ".ci/plan.json"), "utf8")).mode,
-    "full",
-  );
-});
-
-test("PR event validation requires known base, head, merge and matching checkout", (t) => {
-  const { cwd, before, after } = fixture(t);
-  const event = {
-    number: 42,
-    pull_request: {
-      base: {
-        ref: "staging",
-        sha: before,
-        repo: { full_name: "kps/internal" },
-      },
-      head: {
-        ref: "hotfix/spa",
-        sha: after,
-        repo: { full_name: "kps/internal" },
-      },
-      labels: [{ name: "ci:hotfix" }],
-    },
-  };
-  const env = {
-    GITHUB_EVENT_NAME: "pull_request",
-    GITHUB_SHA: after,
-    GITHUB_BASE_REF: "staging",
-    GITHUB_HEAD_REF: "hotfix/spa",
-  };
-  assert.equal(planCi(inputFromEvent(event, env, cwd)).mode, "hotfix");
-  const input = inputFromEvent(event, env, cwd);
-  assert.deepEqual(input.evidence, {
+  verifiedStaging: true,
+  stagingProof: proof(),
+  evidence: {
     event_name: "pull_request",
     repository: "kps/internal",
     pr_number: 42,
-    base_sha: before,
-    head_sha: after,
-    tested_commit: after,
-    tested_tree: spawnSync("git", ["rev-parse", "HEAD^{tree}"], {
-      cwd,
-      encoding: "utf8",
-    }).stdout.trim(),
-    parents: [before],
-  });
-  assert.ok(Object.isFrozen(input.evidence));
-  assert.ok(Object.isFrozen(input.evidence.parents));
-  assert.throws(() =>
-    inputFromEvent(event, { ...env, GITHUB_SHA: before }, cwd),
+    base_sha: sha("1"),
+    head_sha: sha("2"),
+    tested_commit: sha("3"),
+    tested_tree: sha("4"),
+    parents: [sha("1"), sha("2")],
+  },
+  ...patch,
+});
+function assertFull(plan) {
+  assert.equal(plan.mode, "full");
+  assert.deepEqual(plan.files, browserSpecs);
+  assert.deepEqual(plan.shards, [1, 2, 3, 4]);
+  assert.equal(plan.total_shards, 4);
+  assert.equal(plan.container_required, true);
+  assert.equal(plan.backend_smoke, false);
+  assert.equal(plan.reuse_staging, false);
+  assert.equal(plan.source_run_id, null);
+  assert.equal("staging_proof" in plan, false);
+  assert.equal("background_full" in plan, false);
+}
+
+test("registry includes every isolated UI spec exactly once and every planned file exists", () => {
+  assert.equal(browserSpecs.length, 27);
+  assert.deepEqual(
+    [...browserSpecs].sort(),
+    readdirSync(path.join(repo, "e2e"))
+      .filter((file) => file.endsWith("-ui.spec.ts"))
+      .sort(),
   );
-  assert.throws(() =>
-    inputFromEvent(event, { ...env, GITHUB_HEAD_REF: "different" }, cwd),
-  );
-  for (const key of ["base", "head"]) {
-    const invalid = structuredClone(event);
-    invalid.pull_request[key].sha = "a".repeat(40);
-    assert.throws(() => inputFromEvent(invalid, env, cwd));
+  assert.equal(new Set(browserSpecs).size, browserSpecs.length);
+  for (const plan of [
+    planCi({ eventName: "workflow_dispatch" }),
+    planCi(promotion()),
+  ]) {
+    assert.ok(plan.files.length > 0);
+    assert.ok(plan.files.includes(criticalSmokeSpec));
+    for (const file of plan.files)
+      assert.ok(existsSync(path.join(repo, "e2e", file)), file);
   }
 });
 
-test("CLI evidence preserves the original PR base and factual merge parents independently of commit messages", (t) => {
-  const { cwd, before, after } = fixture(t);
+test("staging PRs and pushes always run full, including docs, hotfix markers and supplied proof", () => {
+  for (const eventName of ["pull_request", "push"]) {
+    for (const files of [
+      ["README.md"],
+      ["src/features/spa/presentation.ts"],
+      ["src/docs/new-feature.ts"],
+      ["e2e/docs/new-ui.spec.ts"],
+      ["src/services/workReportAnalysisService.ts"],
+      [],
+    ]) {
+      assertFull(
+        planCi(
+          promotion({
+            eventName,
+            baseRef: "staging",
+            headRef: eventName === "push" ? "staging" : "hotfix/display",
+            files,
+            labels: ["ci:hotfix"],
+            body: "- [x] CI hotfix",
+            changedLines: 1,
+            hasBinaryChanges: false,
+          }),
+        ),
+      );
+    }
+  }
+});
+
+test("manual and unsupported events never reuse staging evidence", () => {
+  for (const input of [
+    null,
+    {},
+    promotion({ eventName: "workflow_dispatch" }),
+    promotion({ eventName: "pull_request_target" }),
+    promotion({ baseRef: "other" }),
+    promotion({ fallbackReason: true }),
+  ])
+    assertFull(planCi(input));
+});
+
+test("exact same-repository staging-to-main promotion uses the smoke lane and records accepted proof", () => {
+  const input = promotion(),
+    before = structuredClone(input),
+    plan = planCi(input);
+  assert.equal(plan.mode, "main-smoke");
+  assert.deepEqual(plan.files, [criticalSmokeSpec]);
+  assert.deepEqual(plan.shards, [1]);
+  assert.equal(plan.total_shards, 1);
+  assert.equal(plan.container_required, false);
+  assert.equal(plan.backend_smoke, true);
+  assert.equal(plan.reuse_staging, true);
+  assert.equal(plan.source_run_id, 108);
+  assert.deepEqual(plan.staging_proof, proof());
+  assert.ok(Object.isFrozen(plan.staging_proof));
+  assert.deepEqual(input, before, "pure planning does not mutate caller data");
+  assert.equal(
+    planCi(
+      promotion({
+        stagingProof: { ...proof(), event: "pull_request", pr_number: 41 },
+      }),
+    ).mode,
+    "main-smoke",
+  );
+});
+
+test("labels, booleans, missing facts and malformed proof cannot enable main smoke", () => {
+  for (const patch of [
+    { sameRepo: false },
+    { sameRepo: undefined },
+    { headRef: "hotfix/direct-main" },
+    { headRef: "feature/direct-main" },
+    { verifiedStaging: false },
+    { verifiedStaging: "true" },
+    { stagingProof: undefined },
+    { stagingProof: true },
+    { stagingProof: {} },
+    { stagingProof: { ...proof(), run_id: 0 } },
+    { stagingProof: { ...proof(), run_id: "108" } },
+    { stagingProof: { ...proof(), event: "workflow_dispatch" } },
+    { stagingProof: { ...proof(), tree: "0".repeat(40) } },
+    { stagingProof: { ...proof(), commit: "--unsafe" } },
+    { stagingProof: { ...proof(), pr_number: -1 } },
+    { evidence: undefined },
+  ]) {
+    assertFull(
+      planCi(
+        promotion({ labels: ["ci:hotfix"], body: "- [x] CI hotfix", ...patch }),
+      ),
+    );
+  }
+  for (const patch of [
+    { event_name: "push" },
+    { repository: "bad/repo/extra" },
+    { pr_number: null },
+    { tested_commit: "missing" },
+    { head_sha: sha("5") },
+    { tested_tree: sha("5") },
+    { parents: [sha("2"), sha("1")] },
+    { parents: [sha("1")] },
+  ]) {
+    assertFull(
+      planCi(promotion({ evidence: { ...promotion().evidence, ...patch } })),
+    );
+  }
+});
+
+test("main pushes need verified staging proof for their actual checkout, with verifier-owned source association", () => {
+  const push = promotion({
+    eventName: "push",
+    headRef: "main",
+    evidence: {
+      ...promotion().evidence,
+      event_name: "push",
+      pr_number: null,
+      head_sha: sha("3"),
+    },
+  });
+  assert.equal(planCi(push).mode, "main-smoke");
+  for (const patch of [
+    { verifiedStaging: false },
+    { stagingProof: null },
+    { headRef: "staging" },
+    { forced: true },
+    { created: true },
+    { deleted: true },
+  ])
+    assertFull(planCi({ ...push, ...patch }));
+  assertFull(
+    planCi({ ...push, evidence: { ...push.evidence, tested_tree: sha("6") } }),
+  );
+  assertFull(
+    planCi({
+      ...push,
+      evidence: { ...push.evidence, tested_commit: sha("7") },
+    }),
+  );
+});
+
+function fixture(t, { additionalMain = false, conflict = false } = {}) {
+  const temporaryRoot = path.resolve(process.env.CI_TEST_TMPDIR ?? os.tmpdir());
+  const cwd = mkdtempSync(path.join(temporaryRoot, "kps-ci-plan-"));
+  t.after(() => {
+    assert.equal(path.dirname(path.resolve(cwd)), temporaryRoot);
+    assert.match(path.basename(cwd), /^kps-ci-plan-/);
+    rmSync(cwd, { recursive: true, force: true });
+  });
   const git = (...args) => {
     const run = spawnSync("git", args, { cwd, encoding: "utf8", shell: false });
     assert.equal(run.status, 0, run.stderr);
     return run.stdout.trim();
   };
-  git("checkout", "--quiet", "-b", "staging", before);
-  writeFileSync(
-    path.join(cwd, "README.md"),
-    "Base branch advanced independently.\n",
-  );
-  git("add", "README.md");
   const identity = [
     "-c",
     "user.name=CI Test",
@@ -786,184 +239,272 @@ test("CLI evidence preserves the original PR base and factual merge parents inde
     "-c",
     "commit.gpgsign=false",
   ];
-  git(...identity, "commit", "--quiet", "-m", "advance base");
-  const originalBase = git("rev-parse", "HEAD");
-  git(
-    ...identity,
-    "merge",
-    "--quiet",
-    "--no-ff",
-    after,
-    "-m",
-    `Merge fixture\n\nparent ${"a".repeat(40)}\ntree ${"b".repeat(40)}`,
+  const commit = (message) => {
+    git("add", ".");
+    git(...identity, "commit", "--quiet", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "--quiet", "--initial-branch=main");
+  mkdirSync(path.join(cwd, "e2e"));
+  for (const spec of browserSpecs)
+    writeFileSync(path.join(cwd, "e2e", spec), "");
+  writeFileSync(
+    path.join(cwd, "feature.ts"),
+    "export const label = 'before';\n",
   );
-  const merge = git("rev-parse", "HEAD");
-  const tree = git("rev-parse", "HEAD^{tree}");
-  const event = {
-    number: 43,
+  const base = commit("baseline");
+  git("checkout", "--quiet", "-b", "staging");
+  writeFileSync(
+    path.join(cwd, "feature.ts"),
+    "export const label = 'staging';\n",
+  );
+  const head = commit("staging full candidate"),
+    tree = git("rev-parse", "HEAD^{tree}");
+  git("checkout", "--quiet", "main");
+  let mainBase = base;
+  if (additionalMain || conflict) {
+    writeFileSync(
+      path.join(cwd, conflict ? "feature.ts" : "main-only.md"),
+      conflict ? "export const label = 'main';\n" : "Additional main change.\n",
+    );
+    mainBase = commit("additional main change");
+  }
+  if (conflict) {
+    const merge = spawnSync(
+      "git",
+      [...identity, "merge", "--no-ff", head, "-m", "conflicting promotion"],
+      { cwd, encoding: "utf8", shell: false },
+    );
+    assert.equal(merge.status, 1);
+  } else {
+    git(
+      ...identity,
+      "merge",
+      "--quiet",
+      "--no-ff",
+      head,
+      "-m",
+      `promotion\n\nparent ${sha("a")}\ntree ${sha("b")}`,
+    );
+  }
+  return {
+    cwd,
+    git,
+    base,
+    mainBase,
+    head,
+    tree,
+    merge: git("rev-parse", "HEAD"),
+    proof: { run_id: 108, commit: head, tree, event: "push" },
+  };
+}
+
+function prEvent(f, { base = "main", head = "staging", fork = false } = {}) {
+  return {
+    number: 42,
     pull_request: {
-      base: {
-        ref: "staging",
-        sha: originalBase,
-        repo: { full_name: "kps/internal" },
-      },
-      head: {
-        ref: "hotfix/spa",
-        sha: after,
-        repo: { full_name: "kps/internal" },
-      },
+      body: "- [x] CI hotfix",
       labels: [{ name: "ci:hotfix" }],
+      base: { ref: base, sha: f.mainBase, repo: { full_name: "kps/internal" } },
+      head: {
+        ref: head,
+        sha: f.head,
+        repo: { full_name: fork ? "external/fork" : "kps/internal" },
+      },
     },
   };
-  const eventPath = path.join(cwd, "event.json");
-  writeFileSync(eventPath, JSON.stringify(event));
+}
+
+function cli(
+  f,
+  event,
+  {
+    eventName = "pull_request",
+    verified = "true",
+    stagingProof = JSON.stringify(f.proof),
+    ...patch
+  } = {},
+) {
+  const eventPath = path.join(f.cwd, "event.json"),
+    outputPath = path.join(f.cwd, "outputs.txt"),
+    summaryPath = path.join(f.cwd, "summary.md");
+  writeFileSync(
+    eventPath,
+    typeof event === "string" ? event : JSON.stringify(event),
+  );
+  writeFileSync(outputPath, "");
   const env = {
     ...process.env,
-    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_EVENT_NAME: eventName,
     GITHUB_EVENT_PATH: eventPath,
-    GITHUB_SHA: merge,
     GITHUB_REPOSITORY: "kps/internal",
-    GITHUB_BASE_REF: "staging",
-    GITHUB_HEAD_REF: "hotfix/spa",
-    GITHUB_OUTPUT: "",
-    GITHUB_STEP_SUMMARY: "",
+    GITHUB_SHA: f.git("rev-parse", "HEAD"),
+    GITHUB_BASE_REF: "",
+    GITHUB_HEAD_REF: "",
+    GITHUB_OUTPUT: outputPath,
+    GITHUB_STEP_SUMMARY: summaryPath,
+    CI_VERIFIED_STAGING: verified,
+    CI_STAGING_PROOF: stagingProof,
+    ...patch,
   };
   const run = spawnSync(process.execPath, [planner], {
-    cwd,
+    cwd: f.cwd,
     env,
     encoding: "utf8",
     shell: false,
   });
   assert.equal(run.status, 0, run.stderr);
   const plan = JSON.parse(
-    readFileSync(path.join(cwd, ".ci/plan.json"), "utf8"),
+    readFileSync(path.join(f.cwd, ".ci/plan.json"), "utf8"),
   );
-  assert.equal(plan.mode, "hotfix");
+  const outputs = Object.fromEntries(
+    readFileSync(outputPath, "utf8")
+      .trimEnd()
+      .split(/\r?\n/)
+      .map((line) => [
+        line.slice(0, line.indexOf("=")),
+        line.slice(line.indexOf("=") + 1),
+      ]),
+  );
+  return {
+    plan,
+    outputs,
+    env,
+    run,
+    summary: readFileSync(summaryPath, "utf8"),
+  };
+}
+
+test("CLI accepts an exact real staging promotion and freezes factual merge evidence", (t) => {
+  const f = fixture(t),
+    event = prEvent(f),
+    { plan, outputs, env, summary } = cli(f, event);
+  assert.equal(plan.mode, "main-smoke");
+  assert.deepEqual(plan.staging_proof, f.proof);
   assert.deepEqual(plan.evidence, {
     event_name: "pull_request",
     repository: "kps/internal",
-    pr_number: 43,
-    base_sha: originalBase,
-    head_sha: after,
-    tested_commit: merge,
-    tested_tree: tree,
-    parents: [originalBase, after],
+    pr_number: 42,
+    base_sha: f.mainBase,
+    head_sha: f.head,
+    tested_commit: f.merge,
+    tested_tree: f.tree,
+    parents: [f.mainBase, f.head],
   });
-  assert.notEqual(originalBase, git("merge-base", originalBase, after));
+  assert.deepEqual(Object.keys(outputs), [
+    "mode",
+    "reason",
+    "matrix",
+    "total_shards",
+    "container_required",
+    "backend_smoke",
+    "reuse_staging",
+    "source_run_id",
+  ]);
+  assert.deepEqual(JSON.parse(outputs.matrix), { shard: [1] });
+  assert.equal(outputs.source_run_id, "108");
+  assert.equal(outputs.reuse_staging, "true");
+  assert.equal(outputs.container_required, "false");
+  assert.match(summary, /Reused full staging run: 108/);
+  const input = inputFromEvent(event, env, f.cwd);
+  assert.ok(Object.isFrozen(input.evidence));
+  assert.ok(Object.isFrozen(input.evidence.parents));
+  assert.throws(() =>
+    inputFromEvent(event, { ...env, GITHUB_SHA: f.head }, f.cwd),
+  );
 });
 
-test("CLI only treats an explicit checked hotfix marker as opt-in and never enables it for a fork", (t) => {
-  const { cwd, before, after } = fixture(t);
-  const eventPath = path.join(cwd, "event.json");
-  const env = {
-    ...process.env,
-    GITHUB_EVENT_NAME: "pull_request",
-    GITHUB_EVENT_PATH: eventPath,
-    GITHUB_SHA: after,
-    GITHUB_REPOSITORY: "kps/internal",
-    GITHUB_BASE_REF: "staging",
-    GITHUB_HEAD_REF: "hotfix/spa",
-    GITHUB_OUTPUT: "",
-    GITHUB_STEP_SUMMARY: "",
-  };
-  for (const { body, fork = false, expected } of [
-    { body: "Change summary\n\n- [x] CI hotfix\n", expected: "hotfix" },
-    { body: "   -  [X]\tCI hotfix \r\n", expected: "hotfix" },
-    { body: "\t-  [X]\tCI hotfix \r\n", expected: "targeted" },
-    { body: "    - [x] CI hotfix", expected: "targeted" },
-    { body: "<!--\n- [x] CI hotfix\n-->", expected: "targeted" },
-    { body: "<!-- hidden -->- [x] CI hotfix", expected: "targeted" },
-    { body: "<pre>\n- [x] CI hotfix\n</pre>", expected: "targeted" },
-    { body: "- [ ] CI hotfix", expected: "targeted" },
-    {
-      body: "Please enable - [x] CI hotfix for this change.",
-      expected: "targeted",
-    },
-    { body: "- [x] CI hotfix extra text", expected: "targeted" },
-    { body: "> - [x] CI hotfix", expected: "targeted" },
-    { body: "```markdown\n- [x] CI hotfix\n```", expected: "targeted" },
-    { body: "~~~markdown\n- [x] CI hotfix\n~~~~", expected: "targeted" },
-    { body: "````markdown\n```\n- [x] CI hotfix\n````", expected: "targeted" },
-    { body: "~~~\n```\n- [x] CI hotfix\n~~~", expected: "targeted" },
-    {
-      body: "```example\n- [x] CI hotfix\n````\n\n- [x] CI hotfix",
-      expected: "hotfix",
-    },
-    { body: "- [x] CI hotfix", fork: true, expected: "targeted" },
+test("CLI falls back to full without complete valid proof, or with mismatched event identity", (t) => {
+  const f = fixture(t),
+    event = prEvent(f);
+  for (const options of [
+    { verified: "false" },
+    { verified: "true", stagingProof: "" },
+    { stagingProof: "not JSON" },
+    { stagingProof: JSON.stringify({ ...f.proof, commit: sha("a") }) },
+    { stagingProof: JSON.stringify({ ...f.proof, tree: sha("b") }) },
+    { GITHUB_SHA: f.head },
+    { GITHUB_BASE_REF: "staging" },
+    { GITHUB_REPOSITORY: "other/repo" },
   ]) {
-    const event = {
-      number: 44,
-      pull_request: {
-        body,
-        labels: [],
-        base: {
-          ref: "staging",
-          sha: before,
-          repo: { full_name: "kps/internal" },
-        },
-        head: {
-          ref: "hotfix/spa",
-          sha: after,
-          repo: { full_name: fork ? "external/fork" : "kps/internal" },
-        },
-      },
+    const { plan, outputs } = cli(f, event, options);
+    assertFull(plan);
+    assert.equal(outputs.source_run_id, "");
+    assert.equal(outputs.reuse_staging, "false");
+  }
+  assertFull(cli(f, prEvent(f, { fork: true })).plan);
+  assertFull(cli(f, "{bad json").plan);
+});
+
+test("CLI runs staging fully even for old hotfix opt-in and supplied promotion proof", (t) => {
+  const f = fixture(t);
+  assertFull(
+    cli(f, prEvent(f, { base: "staging", head: "hotfix/display" })).plan,
+  );
+  f.git("checkout", "--quiet", "staging");
+  const { plan } = cli(
+    f,
+    {
+      ref: "refs/heads/staging",
+      before: f.base,
+      after: f.head,
+      repository: { full_name: "kps/internal" },
+    },
+    { eventName: "push" },
+  );
+  assertFull(plan);
+  assert.equal(plan.evidence.tested_commit, f.head);
+});
+
+test("CLI permits a main push only when staging proof matches its actual tree", (t) => {
+  const f = fixture(t),
+    event = {
+      ref: "refs/heads/main",
+      before: f.mainBase,
+      after: f.merge,
+      repository: { full_name: "kps/internal" },
     };
-    writeFileSync(eventPath, JSON.stringify(event));
-    const run = spawnSync(process.execPath, [planner], {
-      cwd,
-      env,
-      encoding: "utf8",
-      shell: false,
-    });
-    assert.equal(run.status, 0, run.stderr);
-    const plan = JSON.parse(
-      readFileSync(path.join(cwd, ".ci/plan.json"), "utf8"),
-    );
-    assert.equal(plan.mode, expected, JSON.stringify({ body, fork }));
-    assert.equal(plan.background_full, expected === "hotfix");
-  }
+  assert.equal(cli(f, event, { eventName: "push" }).plan.mode, "main-smoke");
+  for (const patch of [
+    { forced: true },
+    { created: true },
+    { deleted: true },
+    { before: "0".repeat(40) },
+    { after: sha("a") },
+  ])
+    assertFull(cli(f, { ...event, ...patch }, { eventName: "push" }).plan);
 });
 
-test("hotfix Markdown scanner requires a matching fence and ignores unchecked, quoted and example markers", () => {
-  for (const body of [
-    undefined,
-    null,
-    "- [ ] CI hotfix",
-    "> - [x] CI hotfix",
-    "```\n- [x] CI hotfix",
-    "~~~~markdown\n~~~\n- [x] CI hotfix\n~~~~",
-    "```markdown\n~~~\n- [x] CI hotfix\n```",
-    "```markdown\n- [x] CI hotfix\n```",
-    "~~~md\n- [X] CI hotfix\n~~~",
-    "<!--\n- [x] CI hotfix\n-->",
-    "<!--\n```\n-->\n    - [x] CI hotfix",
-    "<!-- hidden -->- [x] CI hotfix",
-    "<!-- hidden\n--> - [x] CI hotfix",
-    "<!-- one --> <!-- two\n- [x] CI hotfix\n-->",
-    "- [x] CI hotfix <!-- hidden -->",
-    "    - [x] CI hotfix",
-    "\t- [x] CI hotfix",
-    " \t- [x] CI hotfix",
-    "<pre>\n- [x] CI hotfix\n</pre>",
-    "<SCRIPT type='text/plain'>\n- [x] CI hotfix\n</SCRIPT>",
-    "<style>\n- [x] CI hotfix\n</style>",
-    "<textarea>\n- [x] CI hotfix\n</textarea>",
-  ]) {
-    assert.equal(hasHotfixCheckbox(body), false, String(body));
-  }
-  for (const body of [
-    "- [x] CI hotfix",
-    " ```markdown\n- [x] CI hotfix\n````\n- [X] CI hotfix",
-    "~~~~md\n- [x] CI hotfix\n~~~~~\n- [x] CI hotfix",
-    "   - [X]\tCI hotfix\t",
-    "<!-- hidden\n- [x] CI hotfix\n-->\n\n- [x] CI hotfix",
-    "```html\n<!--\n```\n- [x] CI hotfix",
-    "```html<!--\n- [x] CI hotfix\n```\n- [x] CI hotfix",
-    "<!-- ```\n-->\n- [x] CI hotfix",
-    "<pre><!--\n- [x] CI hotfix\n</pre>\n- [x] CI hotfix",
-    "    <!--\n\n- [x] CI hotfix",
-    "\t<!--\n\n- [x] CI hotfix",
-    "<!-- hidden\n    -->\n- [x] CI hotfix",
-  ])
-    assert.equal(hasHotfixCheckbox(body), true, body);
+test("additional main-only content keeps both promotion PR and push full, even when it is documentation", (t) => {
+  const f = fixture(t, { additionalMain: true });
+  assert.notEqual(f.git("rev-parse", "HEAD^{tree}"), f.tree);
+  const result = cli(f, prEvent(f));
+  assertFull(result.plan);
+  assert.equal(
+    result.plan.evidence.base_sha,
+    f.mainBase,
+    "preserve original PR base rather than merge-base",
+  );
+  assertFull(
+    cli(
+      f,
+      {
+        ref: "refs/heads/main",
+        before: f.mainBase,
+        after: f.merge,
+        repository: { full_name: "kps/internal" },
+      },
+      { eventName: "push" },
+    ).plan,
+  );
+});
+
+test("a conflicting promotion cannot manufacture merge evidence from a base checkout", (t) => {
+  const f = fixture(t, { conflict: true });
+  assertFull(cli(f, prEvent(f)).plan);
+});
+
+test("manual CLI runs always execute full coverage despite valid reuse variables", (t) => {
+  const f = fixture(t);
+  assertFull(cli(f, {}, { eventName: "workflow_dispatch" }).plan);
 });

@@ -3,16 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [staging, main]
-    types:
-      [
-        opened,
-        synchronize,
-        reopened,
-        ready_for_review,
-        edited,
-        labeled,
-        unlabeled,
-      ]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [staging, main]
   workflow_dispatch:
@@ -37,11 +28,12 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       matrix: ${{ steps.plan.outputs.matrix }}
       total_shards: ${{ steps.plan.outputs.total_shards }}
-      background_full: ${{ steps.plan.outputs.background_full }}
+      reuse_staging: ${{ steps.plan.outputs.reuse_staging }}
+      source_run_id: ${{ steps.plan.outputs.source_run_id }}
       container_required: ${{ steps.plan.outputs.container_required }}
       backend_smoke: ${{ steps.plan.outputs.backend_smoke }}
     steps:
-      - name: Checkout repository and diff history
+      - name: Checkout repository and complete merge history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -50,9 +42,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify previously tested merge
+      - name: Verify exact successful full staging coverage
         id: merge-proof
-        if: github.event_name == 'push'
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.base_ref == 'main')
         run: node tools/ci/verify-merge.mjs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,14 +54,15 @@ jobs:
         id: plan
         run: node tools/ci/plan.mjs
         env:
-          CI_VERIFIED_MERGE: ${{ steps.merge-proof.outputs.verified_merge || 'false' }}
+          CI_VERIFIED_STAGING: ${{ steps.merge-proof.outputs.verified_staging || 'false' }}
+          CI_STAGING_PROOF: ${{ steps.merge-proof.outputs.staging_proof || 'null' }}
       - name: Save exact test plan
         uses: actions/upload-artifact@v4
         with:
           name: ci-test-plan
           path: .ci/plan.json
           include-hidden-files: true
-          retention-days: 2
+          retention-days: 7
           if-no-files-found: error
 
   branch-policy:
@@ -102,35 +97,52 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout repository
+        if: needs.plan.outputs.reuse_staging != 'true'
         uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Set up Node.js
+        if: needs.plan.outputs.reuse_staging != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - name: Install frontend dependencies
+        if: needs.plan.outputs.reuse_staging != 'true'
         timeout-minutes: 3
         run: npm ci
       - name: Run frontend and CI policy tests
+        if: needs.plan.outputs.reuse_staging != 'true'
         run: npm test
       - name: Run ESLint
+        if: needs.plan.outputs.reuse_staging != 'true'
         run: npm run lint
       - name: Build frontend once for every browser shard
+        if: needs.plan.outputs.reuse_staging != 'true'
         run: npm run build
         env:
           VITE_API_BASE_URL: /
           VITE_SPA_UI_PREVIEW_ENABLED: "true"
           VITE_WEBSITE_LEADS_ENABLED: "true"
+      - name: Restore the exact proven staging build
+        if: needs.plan.outputs.reuse_staging == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-frontend-build
+          path: dist/
+          run-id: ${{ needs.plan.outputs.source_run_id }}
+          github-token: ${{ github.token }}
       - name: Share this run's tested frontend build
         uses: actions/upload-artifact@v4
         with:
           name: ci-frontend-build
           path: dist/
-          retention-days: 2
+          retention-days: 7
           if-no-files-found: error
 
   browser-shards:
@@ -267,7 +279,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-progress
       - name: Check backend formatting
         run: vendor/bin/pint --test -v
-      - name: Run full backend tests before merge
+      - name: Run full backend regression
         if: needs.plan.outputs.backend_smoke != 'true'
         run: php artisan test
       - name: Check integrated authentication, authorization, health and AI budget
@@ -300,7 +312,7 @@ jobs:
     steps:
       - name: Explain unchanged container coverage
         if: needs.plan.outputs.container_required != 'true'
-        run: echo 'No container/runtime/shared change; retain the required check without rebuilding an unchanged image.'
+        run: echo 'Exact contents already passed full container validation on staging; retain the required check for this verified promotion.'
       - name: Checkout repository
         if: needs.plan.outputs.container_required == 'true'
         uses: actions/checkout@v4
@@ -327,64 +339,3 @@ jobs:
       - name: Verify AI worker restart and graceful shutdown
         if: needs.plan.outputs.container_required == 'true'
         run: python3 backend/tests/Deployment/test-ai-supervisor.py
-
-  hotfix-regression:
-    name: Hotfix extended regression ${{ matrix.shard }}/4
-    # Deliberately outside the required Frontend aggregate. Start only after its
-    # gates pass; failures stay visible and must be addressed, not waived.
-    needs: [plan, frontend, backend, backend-container, branch-policy]
-    if: >-
-      always() && needs.plan.result == 'success' &&
-      needs.plan.outputs.background_full == 'true' &&
-      needs.frontend.result == 'success' && needs.backend.result == 'success' &&
-      needs.backend-container.result == 'success' && needs.branch-policy.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    container:
-      image: mcr.microsoft.com/playwright:v1.64.1-noble
-      options: --user 1001
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install frontend dependencies
-        timeout-minutes: 3
-        run: npm ci
-      - name: Read this run's test plan
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-test-plan
-          path: .ci/
-      - name: Restore this run's tested frontend build
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-frontend-build
-          path: dist/
-      - name: Run the full background browser regression
-        timeout-minutes: 9
-        run: node tools/ci/run-browser.mjs --full
-        env:
-          CI_BROWSER_SHARD: ${{ matrix.shard }}
-          CI_BROWSER_TOTAL_SHARDS: "4"
-          CI_BROWSER_PREBUILT: "true"
-      - name: Upload extended regression failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: hotfix-regression-failure-${{ matrix.shard }}
-          include-hidden-files: true
-          path: |
-            test-results/report-validation/
-            .ci/browser-results-*.json
-          if-no-files-found: ignore
-          retention-days: 7
