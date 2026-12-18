@@ -36,6 +36,112 @@ function kpsMigrationPlan(array $files, array $ledger): array
     ];
 }
 
+const KPS_WEBSITE_SEEDER = 'WebsiteLeadPermissionSeeder';
+const KPS_WEBSITE_MIGRATION = '2026_12_18_000000_add_website_lead_workflow';
+
+/** Only the reviewed grant seeder is callable. No class or path is taken from the console. */
+function kpsCheckSeedSource(string $backend, array $request, array $paths): string
+{
+    if (($request['seeder'] ?? null) !== KPS_WEBSITE_SEEDER || !isset($paths[KPS_WEBSITE_MIGRATION])) {
+        throw new RuntimeException('Unsupported seeder or release missing the website lead workflow migration.');
+    }
+    $file = $backend.'/database/seeders/WebsiteLeadPermissionSeeder.php';
+    if (!is_file($file) || !hash_equals(hash_file('sha256', $file), (string) ($request['seeder_sha256'] ?? ''))) {
+        throw new RuntimeException('Seeder file checksum mismatch.');
+    }
+    return realpath($file);
+}
+
+/** Read-only. Describe all intended grants, including missing permission definitions. */
+function kpsWebsiteSeedPlan(PDO $pdo): array
+{
+    $roles = ['ADMIN', 'EXECUTIVE_ASSISTANT', 'OWNER', 'SALES_MANAGER', 'SALES_STAFF'];
+    $permissions = ['leads.website.manage', 'leads.website.receive', 'leads.website.view'];
+    $roleIds = $pdo->query("SELECT code, id FROM roles WHERE code IN ('ADMIN','EXECUTIVE_ASSISTANT','OWNER','SALES_MANAGER','SALES_STAFF') ORDER BY code")
+        ->fetchAll(PDO::FETCH_KEY_PAIR);
+    $missingRoles = array_diff($roles, array_keys($roleIds));
+    if ($missingRoles) {
+        throw new RuntimeException('Missing roles: '.implode(', ', $missingRoles).'. No roles will be created.');
+    }
+    $definitions = $pdo->query("SELECT code, id, module FROM permissions WHERE code IN ('leads.website.manage','leads.website.receive','leads.website.view') ORDER BY code")
+        ->fetchAll(PDO::FETCH_ASSOC);
+    $permissionIds = [];
+    foreach ($definitions as $row) {
+        if ($row['module'] !== 'website_leads' || !in_array($row['code'], $permissions, true)) {
+            throw new RuntimeException('Unexpected website permission definition. Review before seeding.');
+        }
+        $permissionIds[$row['code']] = $row['id'];
+    }
+    $existing = [];
+    if ($permissionIds) {
+        $query = $pdo->prepare('SELECT role_id, permission_id, data_scope FROM role_permissions WHERE role_id IN (?,?,?,?,?) AND permission_id IN ('
+            .implode(',', array_fill(0, count($permissionIds), '?')).') ORDER BY role_id, permission_id');
+        $query->execute([...array_values($roleIds), ...array_values($permissionIds)]);
+        foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $existing[$row['role_id']][$row['permission_id']] = $row['data_scope'];
+        }
+    }
+    $missing = [];
+    foreach ($roles as $role) {
+        $grants = $existing[$roleIds[$role]] ?? [];
+        $scope = $role === 'SALES_STAFF' ? 'OWN' : 'ORGANIZATION';
+        foreach ($permissions as $code) {
+            $required = !($role === 'SALES_STAFF' && $code === 'leads.website.manage')
+                && !($role === 'EXECUTIVE_ASSISTANT' && $code === 'leads.website.receive');
+            $id = $permissionIds[$code] ?? null;
+            if ($id !== null && array_key_exists($id, $grants)) {
+                if (!$required || $grants[$id] !== $scope) {
+                    throw new RuntimeException("Conflicting grant: $role $code. No existing grant will be changed.");
+                }
+            } elseif ($required) {
+                $missing[] = "$role $code $scope";
+            }
+        }
+    }
+    return [
+        'missing_permissions' => array_values(array_diff($permissions, array_keys($permissionIds))),
+        'missing_grants' => $missing,
+        'sha256' => hash('sha256', json_encode([$roleIds, $permissionIds, $existing], JSON_THROW_ON_ERROR)),
+    ];
+}
+
+function kpsVerifySeedPlan(array $plan, string $expectedHash): void
+{
+    if (!hash_equals($plan['sha256'], $expectedHash)) {
+        throw new RuntimeException('Permissions changed after preview. Preview again.');
+    }
+}
+
+function kpsCheckSeedExecution(array $plan, string $mode, string $expectedHash): void
+{
+    kpsVerifySeedPlan($plan['seed'], $expectedHash);
+    if ($mode === 'seed-execute' && $plan['pending']) {
+        throw new RuntimeException('Pending migrations. Apply migrations before seeding.');
+    }
+}
+
+/** Check the same connection and verify all 13 grants before committing the seeder transaction. */
+function kpsApplyWebsiteSeed(PDO $pdo, string $expectedHash): array
+{
+    $connection = Illuminate\Support\Facades\DB::connection();
+    if ($connection->getPdo() !== $pdo || $connection->getReadPdo() !== $pdo) {
+        throw new RuntimeException('Seeder connection differs from the verified target.');
+    }
+    return $connection->transaction(static function () use ($pdo, $expectedHash): array {
+        $before = kpsWebsiteSeedPlan($pdo);
+        kpsVerifySeedPlan($before, $expectedHash);
+        if ($before['missing_grants'] === []) {
+            return $before;
+        }
+        (new Database\Seeders\WebsiteLeadPermissionSeeder())->run();
+        $after = kpsWebsiteSeedPlan($pdo);
+        if ($after['missing_permissions'] || $after['missing_grants']) {
+            throw new RuntimeException('Website grant verification failed. Rolling back permission changes.');
+        }
+        return $after;
+    });
+}
+
 function kpsRunMigrationTool(array $p, string $backend): array
 {
     $profile = $p['profile'];
@@ -49,7 +155,8 @@ function kpsRunMigrationTool(array $p, string $backend): array
     if (!is_file($profile['ca']) || !hash_equals($profile['ca_sha256'], hash_file('sha256', $profile['ca']))) {
         throw new RuntimeException('CA file missing or changed.');
     }
-    if (!in_array($p['mode'], ['plan', 'execute'], true)) {
+    $seedMode = in_array($p['mode'], ['seed-plan', 'seed-migrate', 'seed-execute'], true);
+    if (!$seedMode && (!in_array($p['mode'], ['plan', 'execute'], true) || isset($p['seeder']))) {
         throw new RuntimeException('Unsupported mode.');
     }
     $pdo = new PDO(
@@ -72,20 +179,32 @@ function kpsRunMigrationTool(array $p, string $backend): array
     $readLedger = static fn (): array => $pdo->query('SELECT migration FROM migrations ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN);
     $plan = kpsMigrationPlan($p['files'], $readLedger());
     $plan['account'] = $identity['account'];
-    if ($p['mode'] === 'plan') {
+    if ($seedMode) {
+        $seedFile = kpsCheckSeedSource($backend, $p, $plan['paths']);
+        $plan['seed'] = kpsWebsiteSeedPlan($pdo);
+    }
+    if (in_array($p['mode'], ['plan', 'seed-plan'], true)) {
         unset($plan['paths']);
         return $plan;
     }
     if (!hash_equals($plan['ledger_sha256'], (string) $p['expected_ledger'])) {
         throw new RuntimeException('Ledger changed after plan; no migrations executed.');
     }
-    if ($plan['pending'] === []) {
+    if ($seedMode) {
+        kpsCheckSeedExecution($plan, $p['mode'], (string) ($p['expected_seed'] ?? ''));
+    }
+    if ($p['mode'] !== 'seed-execute' && $plan['pending'] === []) {
         return ['executed' => [], 'applied_count' => $plan['applied_count']];
     }
     require $backend.'/vendor/autoload.php';
     $app = require $backend.'/bootstrap/app.php';
     $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
     $kernel->bootstrap();
+    if ($p['mode'] === 'seed-execute') {
+        // Do not inherit a local .env connection prefix or read/write replicas.
+        config(['database.connections.mysql.prefix' => '', 'database.connections.mysql.read' => null,
+            'database.connections.mysql.write' => null]);
+    }
     config([
         'database.default' => 'mysql',
         'database.connections.mysql.url' => null,
@@ -101,7 +220,19 @@ function kpsRunMigrationTool(array $p, string $backend): array
         ],
     ]);
     Illuminate\Support\Facades\DB::purge('mysql');
-    Illuminate\Support\Facades\DB::connection('mysql')->setPdo($pdo);
+    $connection = Illuminate\Support\Facades\DB::connection('mysql');
+    $connection->setPdo($pdo)->setReadPdo($pdo);
+    if ($p['mode'] === 'seed-execute') {
+        $connection->setReconnector(static function (): never {
+            throw new RuntimeException('Verified seeder connection lost. Preview again.');
+        });
+        $loaded = new ReflectionClass(Database\Seeders\WebsiteLeadPermissionSeeder::class);
+        if (realpath($loaded->getFileName()) !== $seedFile || kpsCheckSeedSource($backend, $p, $plan['paths']) !== $seedFile) {
+            throw new RuntimeException('Unexpected seeder implementation.');
+        }
+        $seed = kpsApplyWebsiteSeed($pdo, $p['expected_seed']);
+        return ['seed' => $seed, 'applied_count' => $plan['applied_count']];
+    }
     $executed = [];
     foreach ($plan['pending'] as $name) {
         $file = $plan['paths'][$name];
