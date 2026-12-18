@@ -85,7 +85,7 @@ export default function CrmCustomerDetails({
         {websiteLeadsEnabled &&
           canNavigate("website-leads") &&
           !!customer.website_leads?.length && (
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 pe-16">
               {customer.website_leads.map((lead) => (
                 <Link
                   key={lead.id}

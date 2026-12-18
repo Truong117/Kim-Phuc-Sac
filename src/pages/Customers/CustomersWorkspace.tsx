@@ -49,7 +49,9 @@ function Workspace({ tab, withLeads }: Props & { withLeads: boolean }) {
     const controller = new AbortController();
     void getWebsiteLeadCapabilities(controller.signal)
       .then((data) => {
-        if (!controller.signal.aborted) setCapabilities(data);
+        if (controller.signal.aborted) return;
+        setCapabilities(data);
+        setError(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) setError(true);
@@ -104,7 +106,17 @@ function Workspace({ tab, withLeads }: Props & { withLeads: boolean }) {
             </nav>
           )}
         {tab === "customers" ? (
-          <CrmCustomers withLeads={withLeads} />
+          <CrmCustomers
+            withLeads={withLeads}
+            onLeadCompleted={
+              withLeads &&
+              !error &&
+              capabilities?.enabled &&
+              capabilities.can_view
+                ? () => setVersion((value) => value + 1)
+                : undefined
+            }
+          />
         ) : !withLeads || capabilities?.enabled === false ? (
           <p className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
             {t("websiteLeads.disabled")}

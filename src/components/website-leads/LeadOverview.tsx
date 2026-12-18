@@ -102,20 +102,22 @@ export default function LeadOverview({
           </div>
         </dl>
         {crm?.customer ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-brand-50 p-3 dark:bg-brand-500/10">
+          <div className="flex items-center gap-2 rounded-lg bg-brand-50 p-3 pe-16 dark:bg-brand-500/10">
             <CheckCircleIcon
-              className="size-5 text-brand-600 dark:text-brand-300"
+              className="size-5 shrink-0 text-brand-600 dark:text-brand-300"
               aria-hidden="true"
             />
-            <span>
-              {t("websiteLeads.panel.linked", { code: crm.customer.code })}
-            </span>
-            <Link
-              to={`/customers/${crm.customer.id}`}
-              className={`ms-auto ${actionClass}`}
-            >
-              {t("websiteLeads.panel.view")}
-            </Link>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                {t("websiteLeads.panel.linked", { code: crm.customer.code })}
+              </span>
+              <Link
+                to={`/customers/${crm.customer.id}`}
+                className={actionClass}
+              >
+                {t("websiteLeads.panel.view")}
+              </Link>
+            </div>
           </div>
         ) : reviewCustomer && (crm.matches.length > 0 || crm.blocked) ? (
           <div className="space-y-2 rounded-lg bg-brand-50 p-3 dark:bg-brand-500/10">
@@ -131,7 +133,7 @@ export default function LeadOverview({
             {crm.matches.map((customer) => (
               <div
                 key={customer.id}
-                className="flex flex-wrap items-center justify-between gap-2"
+                className="flex flex-wrap items-center justify-between gap-2 pe-16"
               >
                 <span className="text-theme-xs text-gray-600 dark:text-gray-300">
                   {customer.name} · {customer.code}

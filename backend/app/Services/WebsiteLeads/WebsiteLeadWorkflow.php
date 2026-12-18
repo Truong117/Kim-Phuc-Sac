@@ -98,6 +98,17 @@ final class WebsiteLeadWorkflow
         });
     }
 
+    /** Called inside the CRM consultation transaction. Keep private activity details in CRM. */
+    public function completeForConsultation(User $user, int $customerId, int $id, int $revision): void
+    {
+        $lead = $this->lock($user, $id, ['expected_revision' => $revision]);
+        abort_unless($lead->customer_id === $customerId, 409, 'LEAD_CUSTOMER_MISMATCH');
+        abort_unless(in_array($lead->status, WebsiteLead::OPEN_STATUSES, true), 409, 'LEAD_ALREADY_CLOSED');
+
+        $lead->status = 'COMPLETED';
+        $this->record($lead, $user, 'UPDATED', ['status' => $lead->status]);
+    }
+
     private function lock(User $user, int $id, array $data): WebsiteLead
     {
         $lead = $this->access->visible($user)->whereKey($id)->lockForUpdate()->firstOrFail();

@@ -10,6 +10,7 @@ use App\Services\Crm\CrmReportDraft;
 use App\Services\KpsMembershipResolver;
 use App\Services\ReportClock;
 use App\Services\WebsiteLeads\WebsiteLeadCrm;
+use App\Services\WebsiteLeads\WebsiteLeadWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -70,7 +71,7 @@ final class CrmController extends Controller
         return $this->response(['id' => $this->customers->create($member, $input)], 201);
     }
 
-    public function record(Request $request, int $id): JsonResponse
+    public function record(Request $request, int $id, WebsiteLeadWorkflow $leads): JsonResponse
     {
         $member = $this->member($request, true);
         $input = $request->validate([
@@ -81,9 +82,11 @@ final class CrmController extends Controller
             'services' => ['required_if:kind,CONSULTATION', 'array', 'list', 'min:1', 'max:10'],
             'services.*' => ['required', 'string', 'max:200'],
             'due_on' => ['required_if:kind,FOLLOW_UP', 'nullable', 'date_format:Y-m-d'],
+            'complete_website_lead_id' => ['missing_unless:kind,CONSULTATION', 'required_with:expected_lead_revision', 'integer', 'min:1'],
+            'expected_lead_revision' => ['missing_unless:kind,CONSULTATION', 'required_with:complete_website_lead_id', 'integer', 'min:0'],
         ]);
 
-        return $this->response(['id' => $this->customers->record($member, $id, $input)], 201);
+        return $this->response(['id' => $this->customers->record($member, $id, $input, $leads)], 201);
     }
 
     public function assignees(Request $request): JsonResponse

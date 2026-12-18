@@ -83,7 +83,10 @@ class WebsiteLeadCrmTest extends TestCase
             ->assertJsonPath('data.crm.customer.name', $lead->name)->json('data.crm.customer.id');
         $crm = '/api/crm/customers/'.$id;
         $this->getJson($crm)->assertOk()->assertJsonPath('data.owner_membership_id', $this->sale->defaultOrganizationMembership->id)
-            ->assertJsonPath('data.website_leads', [['id' => $lead->id, 'code' => app(WebsiteLeadService::class)->code($lead)]]);
+            ->assertJsonPath('data.website_leads', [[
+                'id' => $lead->id, 'code' => app(WebsiteLeadService::class)->code($lead),
+                'status' => 'NEW', 'revision' => 1, 'can_complete' => true,
+            ]]);
         $this->actingAs($this->sale)->getJson($crm)->assertOk()->assertJsonPath('data.website_leads.0.id', $lead->id);
         foreach ([$this->member(), $this->member('KPS_SPA_MANAGER')] as $other) {
             $this->actingAs($other)->getJson($crm)->assertOk()->assertJsonPath('data.website_leads', [])
@@ -208,6 +211,149 @@ class WebsiteLeadCrmTest extends TestCase
         $this->postJson($url.'/customer', ['expected_revision' => 0])->assertConflict();
         $this->assertDatabaseCount('care_customers', 0);
         $this->assertDatabaseCount('website_lead_events', 0);
+    }
+
+    public function test_older_open_request_stays_available_ahead_of_fifty_newer_closed_requests(): void
+    {
+        [$open, $customerId] = $this->linkedLead();
+        $open->refresh();
+        for ($i = 0; $i < 50; $i++) {
+            $closed = $open->replicate()->fill(['event_id' => (string) Str::uuid(), 'status' => 'COMPLETED']);
+            $closed->save();
+        }
+
+        $this->getJson('/api/crm/customers/'.$customerId)->assertOk()
+            ->assertJsonCount(50, 'data.website_leads')
+            ->assertJsonPath('data.website_leads.0.id', $open->id)
+            ->assertJsonPath('data.website_leads.0.can_complete', true)
+            ->assertJsonPath('data.website_leads.1.id', $closed->id)
+            ->assertJsonPath('data.website_leads.1.can_complete', false);
+    }
+
+    public function test_consultation_can_complete_only_the_selected_lead_atomically_and_replay_once(): void
+    {
+        [$first, $customerId] = $this->linkedLead();
+        $other = $this->lead('+84901234567');
+        $this->postJson('/api/website-leads/'.$other->id.'/customer', ['customer_id' => $customerId, 'expected_revision' => 0])->assertOk();
+        $leadUrl = '/api/website-leads/'.$first->id;
+        $crm = '/api/crm/customers/'.$customerId;
+        $this->patchJson($leadUrl, ['status' => 'IN_PROGRESS', 'note' => 'Ghi chú gốc', 'expected_revision' => 1])->assertOk();
+        $this->getJson($crm)->assertOk()->assertJsonCount(2, 'data.website_leads')
+            ->assertJsonPath('data.website_leads.1.id', $first->id)
+            ->assertJsonPath('data.website_leads.1.status', 'IN_PROGRESS')
+            ->assertJsonPath('data.website_leads.1.can_complete', true)
+            ->assertJsonPath('data.website_leads.1.revision', 2);
+
+        $input = [...$this->consultation(), 'complete_website_lead_id' => $first->id, 'expected_lead_revision' => 2];
+        $activity = $this->postJson($crm.'/activities', $input)->assertCreated()->json('data.id');
+        $this->postJson($crm.'/activities', $input)->assertCreated()->assertJsonPath('data.id', $activity);
+        $this->postJson($crm.'/activities', [
+            ...$input, 'complete_website_lead_id' => $other->id, 'expected_lead_revision' => 1,
+        ])->assertConflict();
+        $this->assertDatabaseHas('crm_activities', ['id' => $activity, 'kind' => 'CONSULTATION', 'customer_id' => $customerId]);
+        $this->assertSame(1, DB::table('crm_activities')->where('kind', 'CONSULTATION')->count());
+        $this->assertDatabaseHas('website_lead_events', [
+            'website_lead_id' => $first->id, 'revision' => 3, 'actor_user_id' => $this->sale->id,
+            'action' => 'UPDATED', 'status' => 'COMPLETED', 'note' => null,
+        ]);
+        $this->getJson($leadUrl)->assertOk()->assertJsonPath('data.status', 'COMPLETED')
+            ->assertJsonPath('data.note', 'Ghi chú gốc')->assertJsonPath('data.revision', 3)
+            ->assertJsonCount(3, 'data.history')->assertDontSee($input['result']);
+        $this->getJson($crm)->assertOk()->assertJsonPath('data.website_leads.0.can_complete', true)
+            ->assertJsonPath('data.website_leads.1.can_complete', false)
+            ->assertJsonPath('data.website_leads.1.status', 'COMPLETED');
+        $this->assertDatabaseHas('website_leads', ['id' => $other->id, 'status' => 'NEW', 'revision' => 1]);
+        $this->assertSame($first->getRawOriginal('mail_payload'), $first->fresh()->getRawOriginal('mail_payload'));
+        $this->assertDatabaseCount('user_notifications', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_record_without_opt_in_leaves_lead_open_and_invalid_combinations_are_rejected(): void
+    {
+        [$lead, $id] = $this->linkedLead();
+        $url = '/api/crm/customers/'.$id.'/activities';
+        $input = $this->consultation();
+        $fields = ['complete_website_lead_id' => $lead->id, 'expected_lead_revision' => 1];
+        $this->postJson($url, [...$input, 'complete_website_lead_id' => $lead->id])->assertUnprocessable();
+        $this->postJson($url, [...$input, 'expected_lead_revision' => 1])->assertUnprocessable();
+        $this->postJson($url, [...$input, ...$fields, 'kind' => 'OPPORTUNITY', 'title' => 'B5'])->assertUnprocessable();
+        $this->postJson($url, [...$input, ...$fields, 'services' => ['B5', 'B5']])->assertUnprocessable();
+        $this->assertDatabaseMissing('crm_activities', ['kind' => 'CONSULTATION']);
+        $this->postJson($url, $input)->assertCreated();
+        $this->postJson($url, [...$input, ...$fields])->assertConflict();
+        $this->assertDatabaseHas('website_leads', ['id' => $lead->id, 'revision' => 1, 'status' => 'NEW']);
+        $this->assertDatabaseCount('website_lead_events', 1);
+    }
+
+    public function test_stale_mismatched_or_closed_requests_roll_back_the_consultation(): void
+    {
+        [$lead, $customerId] = $this->linkedLead();
+        $other = $this->customer('0901987654');
+        $input = [...$this->consultation(), 'complete_website_lead_id' => $lead->id, 'expected_lead_revision' => 1];
+        $this->postJson('/api/crm/customers/'.$other.'/activities', $input)->assertConflict();
+        $crm = '/api/crm/customers/'.$customerId;
+        $this->postJson($crm.'/activities', [...$input, 'expected_lead_revision' => 0])->assertConflict();
+        foreach (['NO_INTEREST', 'COMPLETED'] as $status) {
+            $lead->update(['status' => $status]);
+            $this->getJson($crm)->assertOk()->assertJsonPath('data.website_leads.0.can_complete', false);
+            $this->postJson($crm.'/activities', $input)->assertConflict();
+            $this->assertDatabaseHas('website_leads', ['id' => $lead->id, 'status' => $status, 'revision' => 1]);
+        }
+        $this->assertDatabaseMissing('crm_activities', ['kind' => 'CONSULTATION']);
+        $this->assertDatabaseCount('website_lead_events', 1);
+    }
+
+    public function test_shared_directory_access_does_not_grant_completion_or_bypass_revocation_or_disabled_workflow(): void
+    {
+        [$lead, $customerId] = $this->linkedLead();
+        $input = [...$this->consultation(), 'complete_website_lead_id' => $lead->id, 'expected_lead_revision' => 1];
+        $crm = '/api/crm/customers/'.$customerId;
+        $this->actingAs($this->member())->getJson($crm)->assertOk()
+            ->assertJsonPath('data.can_consult', true)->assertJsonPath('data.website_leads', []);
+        $this->postJson($crm.'/activities', $input)->assertNotFound();
+        DB::table('role_permissions')->where('role_id', $this->createRole('SALES_STAFF'))
+            ->where('permission_id', $this->createPermission('leads.website.receive'))->delete();
+        $this->actingAs($this->sale)->getJson($crm)->assertOk()->assertJsonPath('data.website_leads.0.can_complete', false);
+        $this->postJson($crm.'/activities', $input)->assertForbidden();
+        $this->actingAs($this->member('ADMIN'));
+        config(['website_leads.enabled' => false]);
+        $this->postJson($crm.'/activities', $input)->assertForbidden();
+        $this->assertDatabaseMissing('crm_activities', ['kind' => 'CONSULTATION']);
+        $this->assertDatabaseCount('website_lead_events', 1);
+        config(['website_leads.enabled' => true]);
+        $this->postJson($crm.'/activities', $input)->assertCreated();
+        $this->assertDatabaseHas('website_leads', ['id' => $lead->id, 'status' => 'COMPLETED', 'revision' => 2]);
+    }
+
+    public function test_pending_website_workflow_schema_blocks_only_opt_in_completion(): void
+    {
+        [$lead, $customerId] = $this->linkedLead();
+        $crm = '/api/crm/customers/'.$customerId;
+        (require database_path('migrations/2026_12_18_000000_add_website_lead_workflow.php'))->down();
+        $this->getJson($crm)->assertOk()->assertJsonPath('data.website_leads', []);
+        $input = $this->consultation();
+        $this->postJson($crm.'/activities', [
+            ...$input, 'complete_website_lead_id' => $lead->id, 'expected_lead_revision' => 1,
+        ])->assertStatus(503);
+        $this->assertDatabaseMissing('crm_activities', ['kind' => 'CONSULTATION']);
+        $this->postJson($crm.'/activities', $input)->assertCreated();
+    }
+
+    private function linkedLead(): array
+    {
+        $lead = $this->lead();
+        $id = $this->actingAs($this->sale)->postJson('/api/website-leads/'.$lead->id.'/customer', ['expected_revision' => 0])
+            ->assertOk()->json('data.crm.customer.id');
+
+        return [$lead, $id];
+    }
+
+    private function consultation(): array
+    {
+        return [
+            'request_key' => (string) Str::uuid(), 'kind' => 'CONSULTATION',
+            'services' => ['Hướng dẫn sử dụng'], 'result' => 'CRM_RESULT_ONLY',
+        ];
     }
 
     private function member(string $role = 'SALES_STAFF'): User
