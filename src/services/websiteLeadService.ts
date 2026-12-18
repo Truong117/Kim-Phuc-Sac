@@ -19,19 +19,59 @@ export const getWebsiteLeadCapabilities = async (signal?: AbortSignal) =>
     )
   ).data;
 
-export const getWebsiteLeads = (page: number, signal?: AbortSignal) =>
-  apiRequest<WebsiteLeadListResponse>(`${root}?page=${page}`, { signal });
+export type LeadFilters = {
+  q?: string;
+  status?: WebsiteLeadStatus;
+  assignee_id?: number;
+};
+
+export const getWebsiteLeads = (
+  page: number,
+  signal?: AbortSignal,
+  filters: LeadFilters = {},
+) => {
+  const params = new URLSearchParams({ page: String(page) });
+  if (filters.q) params.set("q", filters.q);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.assignee_id !== undefined)
+    params.set("assignee_id", String(filters.assignee_id));
+  return apiRequest<WebsiteLeadListResponse>(`${root}?${params}`, { signal });
+};
 
 export const getWebsiteLead = async (id: number, signal?: AbortSignal) =>
   (await apiRequest<{ data: WebsiteLead }>(`${root}/${id}`, { signal })).data;
 
-export const updateWebsiteLead = async (
+type LeadUpdate = {
+  status: WebsiteLeadStatus;
+  note: string;
+  expected_revision?: number;
+};
+type LeadAssignment = { assignee_user_id: number; expected_revision?: number };
+
+const saveWebsiteLead = async (
   id: number,
-  payload: { status: WebsiteLeadStatus; note: string },
+  payload: LeadUpdate | LeadAssignment,
 ) =>
   (
     await apiRequest<{ data: WebsiteLead }>(`${root}/${id}`, {
       method: "PATCH",
+      body: JSON.stringify(payload),
+    })
+  ).data;
+
+export const updateWebsiteLead = (id: number, payload: LeadUpdate) =>
+  saveWebsiteLead(id, payload);
+
+export const assignWebsiteLead = (id: number, payload: LeadAssignment) =>
+  saveWebsiteLead(id, payload);
+
+export const linkWebsiteLeadCustomer = async (
+  id: number,
+  payload: { customer_id?: number; name?: string; expected_revision?: number },
+) =>
+  (
+    await apiRequest<{ data: WebsiteLead }>(`${root}/${id}/customer`, {
+      method: "POST",
       body: JSON.stringify(payload),
     })
   ).data;

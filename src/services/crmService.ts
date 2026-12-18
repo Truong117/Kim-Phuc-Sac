@@ -17,7 +17,12 @@ export type CrmFollowUpSummary = {
   upcoming: number;
 };
 export type CrmActivityKind =
-  "INTAKE" | "OPPORTUNITY" | "CONSULTATION" | "FOLLOW_UP" | "HANDOFF";
+  | "INTAKE"
+  | "OPPORTUNITY"
+  | "CONSULTATION"
+  | "FOLLOW_UP"
+  | "HANDOFF"
+  | "WEBSITE_LEAD";
 
 export type CrmTask = { id: number; title: string; revision: number };
 export type CrmPerson = { id: number; name: string };
@@ -47,6 +52,7 @@ export type CrmActivity = {
   services: { name: string }[];
 };
 export type CrmCustomerDetail = CrmCustomer & {
+  website_leads?: { id: number; code: string }[];
   can_consult?: boolean;
   can_update: boolean;
   can_assign: boolean;
@@ -95,6 +101,7 @@ export const getCrmCapabilities = (signal?: AbortSignal) =>
     enabled: boolean;
     ready: boolean;
     can_create: boolean;
+    prefer_assigned?: boolean;
     business_date: string;
   }>("/capabilities", { signal });
 
@@ -103,8 +110,10 @@ export const getCrmCustomers = (
   page: number,
   signal?: AbortSignal,
   followUp?: CrmFollowUpWindow,
+  mine = false,
 ) => {
   const params = new URLSearchParams({ search: query, page: String(page) });
+  if (mine) params.set("mine", "1");
   if (followUp) params.set("follow_up", followUp);
   return crm<{
     data: CrmCustomer[];

@@ -86,6 +86,7 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         Route::get('/', [WebsiteLeadController::class, 'index'])->middleware('throttle:60,1,website-leads-read');
         Route::get('/{id}', [WebsiteLeadController::class, 'show'])->whereNumber('id');
         Route::patch('/{id}', [WebsiteLeadController::class, 'update'])->whereNumber('id')->middleware('throttle:30,1,website-leads-write');
+        Route::post('/{id}/customer', [WebsiteLeadController::class, 'customer'])->whereNumber('id')->middleware('throttle:30,1,website-leads-write');
     });
     Route::prefix('integrations/mail')->group(function (): void {
         Route::get('/capabilities', [MailController::class, 'capabilities']);

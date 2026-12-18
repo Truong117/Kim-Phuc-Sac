@@ -63,14 +63,23 @@ class WebsiteLeadService
                 ->whereNull('assignee_user_id')->lockForUpdate()->get() as $lead) {
                 $recipient = $this->access->recipient($userId);
                 abort_unless($recipient !== null, 422, 'ASSIGNEE_NOT_ELIGIBLE');
-                $lead->fill(['assignee_user_id' => $userId, 'mail_status' => 'queued',
-                    'mail_payload' => ['to' => $recipient->email, 'cc' => $this->mailer->ccEmails(), 'from' => config('kps_mail.gmail.expected_email')],
-                    'mail_available_at' => now()])->save();
+                $this->queueFirstDelivery($lead, $recipient);
+                $lead->save();
                 $this->notify($lead);
             }
         });
 
         return $this->status();
+    }
+
+    /** The caller holds the lead lock and has resolved an eligible WordPress recipient. */
+    public function queueFirstDelivery(WebsiteLead $lead, User $recipient): void
+    {
+        abort_unless($lead->assignee_user_id === null && $lead->mail_status === 'waiting_assignment'
+            && $lead->mail_attempts === 0 && $lead->source === config('website_leads.source'), 409, 'LEAD_MAIL_PENDING');
+        $lead->fill(['assignee_user_id' => $recipient->id, 'mail_status' => 'queued',
+            'mail_payload' => ['to' => $recipient->email, 'cc' => $this->mailer->ccEmails(), 'from' => config('kps_mail.gmail.expected_email')],
+            'mail_available_at' => now()]);
     }
 
     /** @return array{0:WebsiteLead,1:bool} */
@@ -105,7 +114,7 @@ class WebsiteLeadService
         });
     }
 
-    private function notify(WebsiteLead $lead): void
+    public function notify(WebsiteLead $lead): void
     {
         UserNotification::query()->create(['recipient_user_id' => $lead->assignee_user_id, 'actor_user_id' => null,
             'type' => UserNotificationType::WEBSITE_CONSULTATION, 'reference_type' => NotificationReferenceType::WEBSITE_LEAD, 'reference_id' => $lead->id,
@@ -137,7 +146,16 @@ class WebsiteLeadService
         $base = ['id' => $lead->id, 'code' => $this->code($lead), 'status' => $lead->status, 'mail_status' => $lead->mail_status,
             'detail_url' => $this->frontendUrl() === null ? null : $this->frontendUrl().'/website-leads/'.$lead->id, 'is_test' => $lead->is_test];
 
-        return $receiptOnly ? $base : [...$base, 'name' => $lead->name, 'phone' => $lead->phone, 'product_name' => $lead->product_name,
+        if ($receiptOnly) {
+            // WordPress v1 recognizes only NEW, IN_PROGRESS and COMPLETED. Both closed outcomes are terminal.
+            if ($lead->status === 'NO_INTEREST') {
+                $base['status'] = 'COMPLETED';
+            }
+
+            return $base;
+        }
+
+        return [...$base, 'revision' => (int) $lead->revision, 'name' => $lead->name, 'phone' => $lead->phone, 'product_name' => $lead->product_name,
             'source' => $lead->source, 'assignee' => $this->access->userData($lead->assignee), 'note' => $lead->note,
             'created_at' => $lead->created_at?->utc()->toIso8601String(), 'submitted_at' => $lead->submitted_at?->toIso8601String(), 'mail_error_code' => $lead->mail_error_code];
     }

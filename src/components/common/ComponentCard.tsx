@@ -1,14 +1,16 @@
 interface ComponentCardProps {
   title: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
   className?: string; // Additional custom classes for styling
-  desc?: string; // Description text
+  desc?: React.ReactNode;
   compact?: boolean;
   fillHeight?: boolean;
 }
 
 const ComponentCard: React.FC<ComponentCardProps> = ({
   title,
+  action,
   children,
   className = "",
   desc = "",
@@ -16,6 +18,16 @@ const ComponentCard: React.FC<ComponentCardProps> = ({
   fillHeight = false,
 }) => {
   const bodyLayout = fillHeight ? "flex min-h-0 flex-1 flex-col" : "";
+  const heading = (
+    <>
+      <h3 className="text-base font-semibold text-gray-800 dark:text-white/90">
+        {title}
+      </h3>
+      {desc && (
+        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{desc}</p>
+      )}
+    </>
+  );
 
   return (
     <div
@@ -25,13 +37,13 @@ const ComponentCard: React.FC<ComponentCardProps> = ({
       <div
         className={`${compact ? "px-5 pt-4 pb-2" : "px-6 py-5"} ${fillHeight ? "shrink-0" : ""}`}
       >
-        <h3 className="text-base font-semibold text-gray-800 dark:text-white/90">
-          {title}
-        </h3>
-        {desc && (
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {desc}
-          </p>
+        {action ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>{heading}</div>
+            {action}
+          </div>
+        ) : (
+          heading
         )}
       </div>
 

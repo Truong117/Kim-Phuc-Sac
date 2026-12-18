@@ -9,6 +9,7 @@ use App\Services\CustomerCare;
 use App\Services\ReportClock;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 final class CrmCustomers
@@ -23,9 +24,12 @@ final class CrmCustomers
         private readonly ReportClock $clock,
     ) {}
 
-    public function index(OrganizationMembership $member, ?string $search, ?string $followUp = null): array
+    public function index(OrganizationMembership $member, ?string $search, ?string $followUp = null, bool $mine = false): array
     {
         $query = $this->access->customers($member, 'customers.view');
+        if ($mine) {
+            $this->access->ownedBy($query, $member);
+        }
         $now = $this->clock->now();
         $today = $now->toDateString();
         $through = $now->addDays(7)->toDateString();
@@ -116,11 +120,11 @@ final class CrmCustomers
         ];
     }
 
-    public function create(OrganizationMembership $member, array $input): int
+    public function create(OrganizationMembership $member, array $input, bool $fromWebsite = false): int
     {
         abort_unless($this->access->scopes($member, 'customers.create') !== [], 403);
 
-        return DB::transaction(function () use ($member, $input): int {
+        return DB::transaction(function () use ($member, $input, $fromWebsite): int {
             $previous = $this->replay($member, $input);
             if ($previous) {
                 abort_unless($this->access->customers($member, 'customers.view')->where('customer.id', $previous->customer_id)->exists(), 404);
@@ -133,10 +137,19 @@ final class CrmCustomers
                 'customer_id' => $id, 'owner_membership_id' => $member->id, 'department_id' => $member->department_id,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
-            $this->activity($member, $id, $input, 'INTAKE', 'Tiếp nhận khách mới', $input['channel']);
+            $title = $fromWebsite ? 'Tiếp nhận khách mới từ website' : 'Tiếp nhận khách mới';
+            $this->activity($member, $id, $input, 'INTAKE', $title, $input['channel']);
 
             return $id;
         }, 3);
+    }
+
+    /** Called inside the locked lead transaction. The shared history must not disclose the private request. */
+    public function linkWebsiteLead(OrganizationMembership $member, int $id): void
+    {
+        $this->lockCustomer($member, $id, 'customers.update');
+        $this->activity($member, $id, ['request_key' => (string) Str::uuid(), 'customer_id' => $id],
+            'WEBSITE_LEAD', 'Liên kết yêu cầu tư vấn từ website', null);
     }
 
     public function record(OrganizationMembership $member, int $id, array $input): int
