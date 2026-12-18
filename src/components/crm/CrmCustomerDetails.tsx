@@ -1,4 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import { useAuthorization } from "@/hooks/useAuthorization";
+import { websiteLeadsEnabled } from "@/services/websiteLeadService";
 import ComponentCard from "@/components/common/ComponentCard";
 import Button from "@/components/ui/button/Button";
 import type {
@@ -21,6 +24,7 @@ export default function CrmCustomerDetails({
   open: (action: CrmAction, opportunity?: CrmOpportunity) => void;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "crm" });
+  const { canNavigate } = useAuthorization();
   return (
     <div className="space-y-4">
       <ComponentCard title={customer.name} desc={customer.code}>
@@ -78,6 +82,21 @@ export default function CrmCustomerDetails({
             </dd>
           </div>
         </dl>
+        {websiteLeadsEnabled &&
+          canNavigate("website-leads") &&
+          !!customer.website_leads?.length && (
+            <div className="flex flex-wrap gap-3">
+              {customer.website_leads.map((lead) => (
+                <Link
+                  key={lead.id}
+                  to={"/website-leads/" + lead.id}
+                  className="text-sm font-medium text-kps-primary hover:underline dark:text-brand-200"
+                >
+                  {t("viewRequest", { code: lead.code })}
+                </Link>
+              ))}
+            </div>
+          )}
       </ComponentCard>
       <ComponentCard title={t("opportunities")}>
         <ul className="divide-y divide-gray-200 dark:divide-gray-700">

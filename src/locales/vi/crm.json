@@ -2,7 +2,13 @@
   "title": "Khách hàng",
   "description": "Quản lý hồ sơ CRM và theo dõi các lần chăm sóc khách hàng.",
   "list": "Danh sách khách hàng",
+  "back": "← Danh sách khách hàng",
+  "viewRequest": "Xem yêu cầu {code}",
   "listCount": "{count} hồ sơ",
+  "scope": "Phạm vi khách hàng",
+  "mine": "Được giao cho tôi",
+  "shared": "Danh bạ chung",
+  "company": "Toàn công ty",
   "reminders": {
     "title": "Lịch liên hệ lại",
     "today": "Đến hẹn hôm nay",

@@ -25,7 +25,6 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
 interface NavItem {
-  enabled?: boolean;
   navigationKey: NavigationKey;
   nameKey: string;
   icon: React.ReactNode;
@@ -95,18 +94,11 @@ const navGroups: NavGroup[] = [
     labelKey: "business",
     items: [
       {
-        enabled: websiteLeadsEnabled,
-        navigationKey: "website-leads",
-        nameKey: "websiteLeads",
-        icon: <ChatIcon fontSize={24} />,
-        path: "/website-leads",
-        matchChildren: true,
-      },
-      {
         navigationKey: "customers",
         nameKey: "customers",
         icon: <UserCircleIcon fontSize={24} />,
         path: "/customers",
+        activePaths: ["/website-leads"],
         matchChildren: true,
       },
       {
@@ -184,11 +176,6 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const enabledNavGroups = navGroups.map((group) => ({
-  ...group,
-  items: group.items.filter((item) => item.enabled !== false),
-}));
-
 export default function AppSidebar() {
   const { isExpanded, isMobileOpen, isHovered, setIsHovered, setIsMobileOpen } =
     useSidebar();
@@ -196,7 +183,25 @@ export default function AppSidebar() {
   const { canNavigate } = useAuthorization();
   const location = useLocation();
   const showContent = isExpanded || isHovered || isMobileOpen;
-  const visibleNavGroups = enabledNavGroups
+  const leadsOnly =
+    !canNavigate("customers") &&
+    websiteLeadsEnabled &&
+    canNavigate("website-leads");
+  const groups = leadsOnly
+    ? navGroups.map((group) => ({
+        ...group,
+        items: group.items.map((item): NavItem =>
+          item.navigationKey === "customers"
+            ? {
+                ...item,
+                navigationKey: "website-leads",
+                path: "/website-leads",
+              }
+            : item,
+        ),
+      }))
+    : navGroups;
+  const visibleNavGroups = groups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => canNavigate(item.navigationKey)),

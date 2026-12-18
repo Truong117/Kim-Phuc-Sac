@@ -29,19 +29,36 @@ class WebsiteLeadAccess
             && ($action !== 'manage' || in_array($authorization->scopeFor($user, 'leads.website.manage'), [DataScope::ORGANIZATION, DataScope::ALL], true));
     }
 
+    public function workflowReady(): bool
+    {
+        return Schema::hasColumns('website_leads', ['revision', 'customer_id']) && Schema::hasTable('website_lead_events');
+    }
+
+    /** Internal assignment grants access only. The WordPress recipient allowlist remains separate. */
+    public function internalAssignees(): Builder
+    {
+        return User::query()->select(['id', 'name', 'email'])->whereHas('organizationMemberships', fn (Builder $query) => $query
+            ->where('organization_id', $this->organization()->id)->where('is_active', true)->where('is_default', true)
+            ->whereHas('roles.permissions', fn (Builder $permissions) => $permissions->where('code', 'leads.website.receive'))
+            ->whereHas('roles.permissions', fn (Builder $permissions) => $permissions->where('code', 'leads.website.view')));
+    }
+
     public function recipient(int $id): ?User
     {
         $user = User::query()->find($id);
         $member = $user === null ? null : $this->memberships->activeMembershipFor($user);
         if ($user === null || $member === null || (int) $member->organization_id !== (int) $this->organization()->id
-            || ! $this->allowed($user, 'receive') || ! filter_var($user->email, FILTER_VALIDATE_EMAIL)) {
-            return null;
-        }
-        if (! app()->environment('production') && mb_strtolower($user->email) !== mb_strtolower((string) config('website_leads.test_recipient'))) {
+            || ! $this->allowed($user, 'receive') || ! $this->emailAllowed($user)) {
             return null;
         }
 
         return $user;
+    }
+
+    public function emailAllowed(User $user): bool
+    {
+        return filter_var($user->email, FILTER_VALIDATE_EMAIL)
+            && (app()->environment('production') || mb_strtolower($user->email) === mb_strtolower((string) config('website_leads.test_recipient')));
     }
 
     public function assignees(): array

@@ -62,8 +62,7 @@ final class CrmAccess
 
         return $query->where(function (Builder $visible) use ($own, $department, $member): void {
             if ($own) {
-                $visible->where('profile.owner_membership_id', $member->id)
-                    ->orWhere(fn (Builder $legacy) => $legacy->whereNull('profile.customer_id')->where('customer.created_by', $member->user_id));
+                $this->ownedBy($visible, $member);
             }
             if ($department) {
                 $visible->orWhere('profile.department_id', $member->department_id)
@@ -73,6 +72,12 @@ final class CrmAccess
                             ->where('is_default', true)->where('is_active', true)->select('user_id')));
             }
         });
+    }
+
+    public function ownedBy(Builder $query, OrganizationMembership $member): void
+    {
+        $query->where(fn (Builder $owner) => $owner->where('profile.owner_membership_id', $member->id)
+            ->orWhere(fn (Builder $legacy) => $legacy->whereNull('profile.customer_id')->where('customer.created_by', $member->user_id)));
     }
 
     public function assignees(OrganizationMembership $member): Builder

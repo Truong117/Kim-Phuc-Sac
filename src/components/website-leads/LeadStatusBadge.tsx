@@ -1,4 +1,5 @@
 import Badge from "@/components/ui/badge/Badge";
+import { CheckCircleIcon } from "@/icons";
 import type { WebsiteLeadStatus } from "@/types/websiteLeads";
 import { useTranslation } from "react-i18next";
 
@@ -9,9 +10,20 @@ export function LeadStatusBadge({ status }: { status: WebsiteLeadStatus }) {
       ? "success"
       : status === "IN_PROGRESS"
         ? "info"
-        : "warning";
+        : status === "NO_INTEREST"
+          ? "light"
+          : "primary";
   return (
-    <Badge color={color} size="sm">
+    <Badge
+      color={color}
+      size="sm"
+      startIcon={
+        <span
+          className="block size-1.5 rounded-full bg-current"
+          aria-hidden="true"
+        />
+      }
+    >
       {t(`websiteLeads.status.${status}`)}
     </Badge>
   );
@@ -37,13 +49,16 @@ export function LeadMailStatus({ status }: { status: string }) {
                 ].includes(value)
               ? "failed"
               : "queued";
+  if (key === "accepted") {
+    return (
+      <span className="inline-flex items-center gap-1 text-success-700 dark:text-success-400">
+        <CheckCircleIcon className="size-4" aria-hidden="true" />
+        {t("websiteLeads.mail.accepted")}
+      </span>
+    );
+  }
   return (
-    <Badge
-      color={
-        key === "accepted" ? "success" : key === "queued" ? "light" : "warning"
-      }
-      size="sm"
-    >
+    <Badge color={key === "queued" ? "light" : "warning"} size="sm">
       {t(`websiteLeads.mail.${key}`)}
     </Badge>
   );

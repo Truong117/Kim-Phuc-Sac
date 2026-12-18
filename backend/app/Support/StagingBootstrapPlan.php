@@ -63,6 +63,7 @@ final class StagingBootstrapPlan
         '2026_12_04_000000_create_ai_cost_alerts',
         '2026_12_04_010000_add_ai_wallet_transactions',
         '2026_12_15_000000_create_website_leads',
+        '2026_12_18_000000_add_website_lead_workflow',
     ];
 
     /** @var list<string> */

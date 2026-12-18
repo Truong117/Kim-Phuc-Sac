@@ -316,6 +316,142 @@ class WebsiteLeadIntegrationTest extends TestCase
         $this->assertDatabaseCount('user_notifications', 1);
     }
 
+    public function test_manager_filters_and_new_badge_respect_sales_scope_and_pagination(): void
+    {
+        $sale = $this->member(email: 'recipient@example.test');
+        $other = $this->member();
+        $assistant = $this->member('EXECUTIVE_ASSISTANT');
+        $this->configure($sale);
+        $url = '/api/website-leads';
+        $first = $this->signed('consultations', $this->payload(['name' => 'Ngọc Mai', 'phone' => '0915566778']))->assertCreated()->json('data');
+        for ($i = 0; $i < 6; $i++) {
+            $this->signed('consultations', $this->payload())->assertCreated();
+        }
+        $this->actingAs($sale)->patchJson($url.'/'.$first['id'], ['status' => 'IN_PROGRESS'])->assertOk();
+        $this->getJson($url.'/capabilities')->assertOk()->assertJsonPath('data.assignees', [])
+            ->assertJsonPath('data.can_manage', false)->assertJsonPath('data.new_count', 6);
+        $this->getJson($url.'?assignee_id='.$other->id)->assertForbidden();
+        $this->getJson($url.'?page=2')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.per_page', 5);
+        $this->actingAs($other)->getJson($url.'?q='.$first['code'])->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('meta.new_count', 0);
+        $this->actingAs($assistant)->getJson($url.'/capabilities')->assertOk()
+            ->assertJsonPath('data.workflow_ready', true)->assertJsonPath('data.can_manage', true)
+            ->assertJsonPath('data.can_receive', false)->assertJsonPath('data.new_count', 6);
+        foreach (['Mai', '155667', $first['code']] as $term) {
+            $this->getJson($url.'?status=IN_PROGRESS&assignee_id='.$sale->id.'&q='.$term)->assertOk()
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first['id'])->assertJsonPath('meta.new_count', 6);
+        }
+        $this->getJson($url.'?q=%25')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($url.'?q=Serum')->assertOk()->assertJsonPath('meta.total', 7);
+        $this->getJson($url.'?assignee_id=0')->assertOk()->assertJsonPath('meta.total', 0)->assertJsonPath('meta.new_count', 6);
+        $this->getJson($url.'?status=OTHER')->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
+    public function test_assignment_releases_only_the_selected_deferred_mail_once_and_preserves_the_default_route(): void
+    {
+        $manager = $this->member('ADMIN');
+        $sale = $this->member(email: 'recipient@example.test');
+        $other = $this->member();
+        $this->enableMail($sale);
+        $payload = $this->payload();
+        $id = $this->signed('consultations', $payload)->assertCreated()->assertJsonPath('data.mail_status', 'waiting_assignment')->json('data.id');
+        $next = $this->signed('consultations', $this->payload())->assertCreated()->json('data.id');
+        $url = '/api/website-leads/'.$id;
+        $this->actingAs($manager)->getJson('/api/website-leads?assignee_id=0')->assertOk()->assertJsonCount(2, 'data');
+        $this->patchJson($url, ['assignee_user_id' => $other->id])->assertConflict();
+        $this->assertDatabaseCount('user_notifications', 0);
+        $this->patchJson($url, ['assignee_user_id' => $sale->id, 'expected_revision' => 0])->assertOk()
+            ->assertJsonPath('data.mail_status', 'queued')->assertJsonPath('data.history.0.assignee_name', $sale->name);
+        $this->patchJson($url, ['assignee_user_id' => $other->id])->assertConflict();
+        $this->signed('status')->assertSuccessful()->assertJsonPath('data.assignee', null)->assertJsonPath('data.revision', 0);
+        $this->assertDatabaseHas('website_leads', ['id' => $next, 'assignee_user_id' => null, 'mail_status' => 'waiting_assignment']);
+        Http::assertNothingSent();
+        Http::fake(['https://gmail.googleapis.com/*' => Http::response(['id' => 'website-gmail-receipt'])]);
+        $this->signed('process')->assertSuccessful();
+        $this->signed('consultations', $payload)->assertSuccessful()->assertJsonPath('data.mail_status', 'accepted');
+        $this->signed('process')->assertSuccessful();
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('user_notifications', 1);
+        $this->assertDatabaseCount('website_lead_events', 1);
+    }
+
+    public function test_reassignment_after_delivery_is_internal_scoped_and_keeps_the_original_receipt_and_route(): void
+    {
+        $manager = $this->member('SALES_MANAGER');
+        $sale = $this->member(email: 'recipient@example.test');
+        $other = $this->member();
+        $spa = $this->member('KPS_SPA_STAFF');
+        $foreign = $this->member('ADMIN', organization: 'OTHER');
+        $inactive = $this->member();
+        DB::table('organization_memberships')->where('user_id', $inactive->id)->update(['is_active' => false]);
+        $this->configure($sale);
+        $this->enableMail($sale);
+        $payload = $this->payload();
+        $id = $this->signed('consultations', $payload)->assertCreated()->json('data.id');
+        $url = '/api/website-leads/'.$id;
+        Http::fake(['https://gmail.googleapis.com/*' => Http::response(['id' => 'gmail-id'])]);
+        $this->signed('process')->assertSuccessful();
+        $mail = DB::table('website_leads')->where('id', $id)->value('mail_payload');
+        $this->actingAs($sale)->patchJson($url, ['assignee_user_id' => $other->id])->assertForbidden();
+        $this->actingAs($other)->patchJson($url, ['status' => 'COMPLETED'])->assertNotFound();
+        $options = $this->actingAs($manager)->getJson('/api/website-leads/capabilities')->assertOk()->json('data.assignees');
+        $this->assertEqualsCanonicalizing([$manager->id, $sale->id, $other->id], array_column($options, 'id'));
+        $this->assertSame([$sale->id], array_column(array_filter($options, fn ($opt) => $opt['mail_eligible']), 'id'));
+        foreach ([$spa, $foreign, $inactive] as $invalid) {
+            $this->patchJson($url, ['assignee_user_id' => $invalid->id])->assertUnprocessable();
+        }
+        $this->patchJson($url, ['assignee_user_id' => $other->id, 'status' => 'COMPLETED'])->assertUnprocessable();
+        $this->patchJson($url, ['assignee_user_id' => $other->id, 'expected_revision' => 0])->assertOk()
+            ->assertJsonPath('data.assignee.id', $other->id)->assertJsonPath('data.history.0.actor_name', $manager->name)
+            ->assertJsonPath('data.history.0.action', 'ASSIGNED')->assertJsonPath('data.revision', 1);
+        $this->patchJson($url, ['assignee_user_id' => $other->id])->assertOk()->assertJsonPath('data.revision', 1);
+        $this->actingAs($sale)->getJson($url)->assertNotFound();
+        $this->actingAs($other)->getJson($url)->assertOk()->assertJsonPath('data.mail_status', 'accepted');
+        $this->signed('consultations', $payload)->assertSuccessful()->assertJsonPath('data.mail_status', 'accepted');
+        $this->signed('status')->assertSuccessful()->assertJsonPath('data.assignee.id', $sale->id);
+        $this->signed('process')->assertSuccessful();
+        $this->assertDatabaseHas('website_leads', ['id' => $id, 'mail_payload' => $mail, 'mail_provider_message_id' => 'gmail-id', 'mail_attempts' => 1]);
+        $this->assertDatabaseCount('user_notifications', 2);
+        $this->assertDatabaseCount('website_lead_events', 1);
+        Http::assertSentCount(1);
+    }
+
+    public function test_declined_status_and_notes_are_versioned_privately_and_compatible_with_wordpress_v1(): void
+    {
+        $sale = $this->member(email: 'recipient@example.test');
+        $this->configure($sale);
+        $payload = $this->payload();
+        $id = $this->signed('consultations', $payload)->assertCreated()->json('data.id');
+        $url = '/api/website-leads/'.$id;
+        $this->actingAs($sale)->patchJson($url, ['status' => 'IN_PROGRESS', 'note' => 'Đã gọi', 'expected_revision' => 0])->assertOk();
+        $this->patchJson($url, ['status' => 'COMPLETED', 'expected_revision' => 0])->assertConflict();
+        $this->patchJson($url, ['status' => 'NO_INTEREST', 'note' => 'Chưa có nhu cầu', 'expected_revision' => 1])->assertOk()
+            ->assertJsonPath('data.status', 'NO_INTEREST')->assertJsonPath('data.revision', 2)
+            ->assertJsonPath('data.history.0.status', 'NO_INTEREST')->assertJsonPath('data.history.0.note', 'Chưa có nhu cầu')
+            ->assertJsonPath('data.history.1.action', 'UPDATED')->assertJsonPath('data.history.1.note', 'Đã gọi');
+        $this->getJson('/api/website-leads?status=NO_INTEREST')->assertOk()->assertJsonPath('meta.new_count', 0);
+        $this->signed('consultations', $payload)->assertSuccessful()->assertJsonPath('data.status', 'COMPLETED')
+            ->assertJsonMissingPath('data.note')->assertJsonMissingPath('data.history')->assertJsonMissingPath('data.crm');
+        $this->signed('receipts', ['ids' => [$id]])->assertSuccessful()->assertJsonPath('data.0.status', 'COMPLETED');
+        $this->assertDatabaseCount('website_lead_events', 2);
+        Http::assertNothingSent();
+    }
+
+    public function test_pending_workflow_migration_preserves_ingress_and_reads_but_blocks_untracked_mutations(): void
+    {
+        (require database_path('migrations/2026_12_18_000000_add_website_lead_workflow.php'))->down();
+        $sale = $this->member(email: 'recipient@example.test');
+        $this->configure($sale);
+        $id = $this->signed('consultations', $this->payload())->assertCreated()->json('data.id');
+        $this->actingAs($sale)->getJson('/api/website-leads/capabilities')->assertOk()->assertJsonPath('data.workflow_ready', false);
+        $url = '/api/website-leads/'.$id;
+        $this->getJson($url)->assertOk()->assertJsonPath('data.history', [])->assertJsonPath('data.crm.blocked', true);
+        $this->patchJson($url, ['status' => 'IN_PROGRESS'])->assertStatus(503);
+        $this->postJson($url.'/customer')->assertStatus(503);
+        $this->assertDatabaseHas('website_leads', ['id' => $id, 'status' => 'NEW', 'mail_status' => 'queued']);
+        Http::assertNothingSent();
+    }
+
     public function test_unknown_send_outcome_is_retained_and_never_retried_by_later_process_calls(): void
     {
         $owner = $this->member(email: 'recipient@example.test');
@@ -385,6 +521,7 @@ class WebsiteLeadIntegrationTest extends TestCase
         DB::table('website_leads')->where('id', $id)->update([
             'mail_status' => 'sending', 'mail_started_at' => now()->subMinutes(6), 'mail_attempts' => 1,
         ]);
+        $this->actingAs($this->member('OWNER'))->patchJson('/api/website-leads/'.$id, ['assignee_user_id' => $this->member()->id])->assertConflict();
         $this->signed('process')->assertSuccessful();
         $this->assertDatabaseHas('website_leads', ['id' => $id, 'mail_status' => 'unknown', 'mail_attempts' => 1]);
         Http::assertNothingSent();

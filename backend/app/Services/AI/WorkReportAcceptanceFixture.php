@@ -23,7 +23,7 @@ final class WorkReportAcceptanceFixture
         $identity = $this->target->verify();
         $plan = $this->dataset->build($batch, $end);
         $ledger = DB::table('migrations')->orderBy('id')->pluck('migration')->all();
-        if (! in_array(count($ledger), [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], true) || $ledger !== array_slice(StagingBootstrapPlan::EXPECTED_MIGRATIONS, 0, count($ledger))) {
+        if (! in_array(count($ledger), [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52], true) || $ledger !== array_slice(StagingBootstrapPlan::EXPECTED_MIGRATIONS, 0, count($ledger))) {
             throw new LogicException('FIXTURE_UNREVIEWED_MIGRATION_LEDGER');
         }
         if (count($ledger) >= 25 && (! Schema::hasColumn('daily_reports', 'next_day_plan')
@@ -48,6 +48,16 @@ final class WorkReportAcceptanceFixture
             }
         }
         $this->verifyWebsiteLeadSchema(count($ledger) >= 51);
+        $workflow = count($ledger) >= 52;
+        if (Schema::hasTable('website_lead_events') !== $workflow) {
+            throw new LogicException('FIXTURE_PARTIAL_SCHEMA_REQUIRES_RECOVERY');
+        }
+        if (Schema::hasColumn('website_leads', 'customer_id') !== $workflow || Schema::hasColumn('website_leads', 'revision') !== $workflow
+            || ($workflow && (! Schema::hasColumns('website_lead_events', ['id', 'website_lead_id', 'revision', 'action', 'actor_user_id', 'assignee_user_id', 'customer_id', 'status', 'note', 'created_at'])
+                || ! Schema::hasIndex('website_lead_events', ['website_lead_id', 'revision'], 'unique')
+                || ! Schema::hasIndex('website_leads', ['organization_id', 'status', 'id'])))) {
+            throw new LogicException('FIXTURE_WEBSITE_LEAD_SCHEMA_DRIFT');
+        }
         if (count($ledger) >= 49) {
             foreach ([
                 'ai_cost_charge_entries' => ['organization_id', 'environment', 'ai_usage_record_id', 'reservation_version', 'cost_microusd', 'measured', 'occurred_at'],
@@ -138,7 +148,8 @@ final class WorkReportAcceptanceFixture
             'database/migrations/2026_11_25_010000_create_report_holidays_tables.php',
             'database/migrations/2026_12_04_000000_create_ai_cost_alerts.php',
             'database/migrations/2026_12_04_010000_add_ai_wallet_transactions.php',
-            'database/migrations/2026_12_15_000000_create_website_leads.php'];
+            'database/migrations/2026_12_15_000000_create_website_leads.php',
+            'database/migrations/2026_12_18_000000_add_website_lead_workflow.php'];
         $hashes = [];
         // Match a Git checkout on Windows and Linux without weakening content binding.
         foreach ($files as $file) {
