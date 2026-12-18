@@ -280,6 +280,33 @@ for (const eventName of ["pull_request", "push"]) {
   }
 }
 
+test("open PRs can use actual Git identity before GitHub populates merge metadata", async () => {
+  for (const source of ["push", "pull_request"]) {
+    for (const missing of [null, undefined]) {
+      const f = fixture({ source });
+      if (missing === null) f.promotion.merge_commit_sha = null;
+      else delete f.promotion.merge_commit_sha;
+      assert.equal(
+        (await verifyMainPromotion(f.input)).run_id,
+        source === "push" ? 200 : 100,
+      );
+      f.commits.get(f.checkout).parents.reverse();
+      assert.equal(
+        await verifyMainPromotion(f.input),
+        false,
+        "actual parents remain mandatory",
+      );
+      f.commits.get(f.checkout).parents.reverse();
+      f.conflict = true;
+      assert.equal(
+        await verifyMainPromotion(f.input),
+        false,
+        "clean merge reconstruction remains mandatory",
+      );
+    }
+  }
+});
+
 test("pending staging push can use an independently completed source PR immediately", async () => {
   for (const status of ["queued", "in_progress"]) {
     const f = fixture();

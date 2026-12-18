@@ -154,7 +154,8 @@ export async function verifyMainPromotion({
       if (
         !sameRepositoryPr(promotion, repository, "main", "staging") ||
         promotion.state !== "open" ||
-        promotion.merge_commit_sha !== checkedOutSha ||
+        (promotion.merge_commit_sha != null &&
+          promotion.merge_commit_sha !== checkedOutSha) ||
         (event.number !== undefined && event.number !== promotion.number)
       )
         return false;
