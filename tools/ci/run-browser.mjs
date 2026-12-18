@@ -2,12 +2,9 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { browserSpecs } from "./browser-suites.mjs";
+import { browserSpecs, criticalSmokeSpec } from "./browser-suites.mjs";
 
-export function browserArguments(
-  plan,
-  { shard = "1", total = "1", full = false } = {},
-) {
+export function browserArguments(plan, { shard = "1", total = "1" } = {}) {
   const index = Number(shard),
     count = Number(total);
   if (
@@ -19,12 +16,9 @@ export function browserArguments(
     index > count
   )
     throw new Error("Invalid browser shard");
-  if (
-    !plan ||
-    !["full", "targeted", "hotfix", "postmerge-smoke"].includes(plan.mode)
-  )
+  if (!plan || !["full", "main-smoke"].includes(plan.mode))
     throw new Error("Invalid test plan");
-  const files = full ? browserSpecs : plan.files;
+  const files = plan.files;
   if (
     !Array.isArray(files) ||
     files.length < count ||
@@ -33,19 +27,25 @@ export function browserArguments(
   )
     throw new Error("Invalid or empty browser selection");
   if (
-    !full &&
-    (count !== plan.total_shards ||
-      !Array.isArray(plan.shards) ||
-      !plan.shards.includes(index))
+    count !== plan.total_shards ||
+    !Array.isArray(plan.shards) ||
+    plan.shards.length !== count ||
+    plan.shards.some((value, position) => value !== position + 1)
   )
     throw new Error("Shard differs from approved test plan");
   if (
-    (full || plan.mode === "full") &&
-    (files.length !== browserSpecs.length ||
+    plan.mode === "full" &&
+    (count !== 4 ||
+      files.length !== browserSpecs.length ||
       browserSpecs.some((file) => !files.includes(file)))
   )
-    throw new Error("Full plan must include every browser file");
-  if (!files.includes("critical-smoke-ui.spec.ts"))
+    throw new Error("Full plan must include every browser file in four shards");
+  if (
+    plan.mode === "main-smoke" &&
+    (count !== 1 || files.length !== 1 || files[0] !== criticalSmokeSpec)
+  )
+    throw new Error("Main smoke must use the complete critical smoke suite");
+  if (!files.includes(criticalSmokeSpec))
     throw new Error("Critical smoke coverage cannot be removed");
   const selected = files.map(
     (file) => file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$",
@@ -57,22 +57,20 @@ export function browserArguments(
     "playwright.report-validation.config.ts",
     ...selected,
     `--shard=${index}/${count}`,
+    "--forbid-only",
     "--reporter=list,json",
   ];
 }
 
 function main() {
-  const full = process.argv.slice(2).includes("--full");
-  if (process.argv.slice(2).some((arg) => arg !== "--full"))
-    throw new Error("Unsupported browser option");
+  if (process.argv.length > 2) throw new Error("Unsupported browser option");
   const plan = JSON.parse(readFileSync(".ci/plan.json", "utf8"));
   const shard = process.env.CI_BROWSER_SHARD ?? "1";
   const args = browserArguments(plan, {
     shard,
     total: process.env.CI_BROWSER_TOTAL_SHARDS ?? "1",
-    full,
   });
-  for (const file of full ? browserSpecs : plan.files) {
+  for (const file of plan.files) {
     if (!existsSync(resolve("e2e", file)))
       throw new Error("Selected browser test is missing");
   }
@@ -95,7 +93,7 @@ function main() {
   } catch {
     /* Nonzero exit is preserved even when Playwright could not write diagnostics. */
   }
-  const text = `Browser ${full ? "extended-full" : plan.mode} shard ${shard}/${process.env.CI_BROWSER_TOTAL_SHARDS ?? "1"}: ${duration}s${counts}.`;
+  const text = `Browser ${plan.mode} shard ${shard}/${process.env.CI_BROWSER_TOTAL_SHARDS ?? "1"}: ${duration}s${counts}.`;
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${text}\n`);
