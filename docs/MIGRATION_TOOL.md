@@ -1,24 +1,15 @@
 # Reusable Windows migration tool
 
-Requires Windows PowerShell 5.1+ (or PowerShell 7 on Windows), Git, PHP CLI with pdo_mysql and the backend's installed Composer dependencies. No extra packages. The tool does not change .env, grants, runtime credentials, application code or Render settings. It does not bootstrap or seed a database and never runs down/rollback. Only released, reviewed migrations should be merged into staging/main.
+Requires Windows PowerShell 5.1+ (or PowerShell 7 on Windows), Git, PHP CLI with pdo_mysql and the backend's installed Composer dependencies. The default command runs migrations only. Permission seeding requires an explicit `-Seeder` selection. The tool never bootstraps a database, runs down migrations, changes .env, issues SQL GRANT statements or changes Render settings.
 
-## Install without switching local branches
+## Use or update the tool
 
-From D:\DQT\KPS\Kim-Phuc-Sac, fetch the tool feature branch and copy the two tool files out of Git into `%LOCALAPPDATA%\KPS\MigrationTool`. This allows use before the tool PR is merged and does not overwrite local files. Pin the installation to the fetched commit SHA; record it when updating.
+From the repository root after updating the checkout to the reviewed release, use `.\tools\Migrate-Kps.ps1` directly. It uses the same profiles as the installed copy. An old installation does not gain new switches automatically. To update an existing installation, copy both scripts together from the same reviewed checkout while the tool is idle. This preserves profile JSON and receipts.
 
 ```powershell
-git fetch origin feature/migration-tool
-if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
-$kpsToolCommit = (git rev-parse FETCH_HEAD).Trim()
 $kpsToolDir = Join-Path $env:LOCALAPPDATA 'KPS\MigrationTool'
 New-Item -ItemType Directory -Path $kpsToolDir -Force | Out-Null
-$kpsEncoding = New-Object System.Text.UTF8Encoding($false)
-foreach ($kpsFile in @('Migrate-Kps.ps1', 'kps-migrate.php')) {
-    $kpsText = git show "${kpsToolCommit}:tools/$kpsFile"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot read $kpsFile" }
-    [IO.File]::WriteAllText((Join-Path $kpsToolDir $kpsFile), ($kpsText -join "`n"), $kpsEncoding)
-}
-Write-Host "Installed tool commit: $kpsToolCommit"
+Copy-Item -LiteralPath .\tools\kps-migrate.php, .\tools\Migrate-Kps.ps1 -Destination $kpsToolDir -ErrorAction Stop
 ```
 
 ## One-time profiles
@@ -40,7 +31,31 @@ Run from repository root (or pass -RepositoryRoot). The tool fetches staging for
 & "$env:LOCALAPPDATA\KPS\MigrationTool\Migrate-Kps.ps1" -Environment production
 ```
 
-Only the password is prompted on routine runs. The non-StatusOnly command authorizes **all pending migrations from the selected release**. It prints target, release SHA and pending names before executing. Review StatusOnly first for unfamiliar/destructive migrations. Password goes only through child stdin, never arguments, .env, disk profiles or receipts. Managed strings may remain in process memory until GC; complete memory erasure is not guaranteed.
+The ordinary migration command authorizes **all pending migrations from the selected release**. It prints the target, release SHA and pending names. Review `-StatusOnly` first. Each invocation asks for the selected environment's migrator password once. The password goes through child stdin and is excluded from arguments, .env, profiles and receipts. Managed strings may remain in memory until garbage collection.
+
+## Optional website consultation permissions
+
+Only `WebsiteLeadPermissionSeeder` is supported. The release must include `2026_12_18_000000_add_website_lead_workflow` and the local tracked backend must match. Use the same TiDB migrator account for both steps. Seeding reads `roles`, `permissions`, `role_permissions` and `migrations` and needs INSERT on `permissions` and `role_permissions`. It does not create accounts, change passwords, change the WordPress route or send mail.
+
+```powershell
+# Read-only preview of pending migrations, missing permission definitions and individual grants
+.\tools\Migrate-Kps.ps1 -Environment staging -Seeder WebsiteLeadPermissionSeeder -StatusOnly
+
+# Choose ONE write command after reviewing the target and the plan.
+# Seed only. Stops before writing if migrations are pending.
+.\tools\Migrate-Kps.ps1 -Environment staging -Seeder WebsiteLeadPermissionSeeder
+
+# Or apply ALL pending release migrations first and then seed, with one password prompt.
+.\tools\Migrate-Kps.ps1 -Environment staging -MigrateFirst -Seeder WebsiteLeadPermissionSeeder
+```
+
+Each write command displays its own preview before requesting confirmation. Type `SEED staging` for grants only or `MIGRATE+SEED staging` if migrations are included. A complete target needs no write or confirmation. For production, the tool selects `origin/main` and the production profile and requires the corresponding confirmation. Recheck the displayed environment, account and release SHA.
+
+The tool verifies 13 grants. Owner, Admin and Sales Manager have view, manage and receive at organization scope. Executive Assistant has view and manage at organization scope. Sales Staff has view and receive at own scope. Missing roles or conflicting scopes stop the operation for review. The seeder preserves existing records and checks all expected grants inside a transaction before commit.
+
+DDL commits independently of permission seeding. If the receipt says `migrated_seed_incomplete`, check `-Seeder WebsiteLeadPermissionSeeder -StatusOnly` again and run the seed-only command after resolving the reported issue. An updated grant plan requires a new review.
+
+## Safeguards
 
 Safeguards: verified TLS and CA hash; exact authenticated account; existing baseline of at least 24 unique migration rows; reject unknown names, gaps or duplicates; pinned remote SHA and file checksums; plan/execute ledger comparison; stop on first failure; postflight no pending ledger entries. Schema-specific/manual migrations still need their own reviewed preflight/postflight and any backup/writer freeze required by their runbook. This tool does not replace those requirements. Ledger success alone does not prove arbitrary schema/data correctness.
 
@@ -50,4 +65,4 @@ Receipts: `%LOCALAPPDATA%\KPS\MigrationTool\logs`. Contain environment, pinned S
 
 ## Verification
 
-`php tools/test-kps-migrate.php`: offline guard tests, no DB access. PHP syntax/offline tests checked in development. Windows PowerShell and real TiDB StatusOnly still need verification on the operator workstation; development has no live DB credentials.
+Run `php tools/test-kps-migrate.php` for offline plan checks, `php tools/test-kps-seeder.php` for the real seeder on in-memory SQLite and `pwsh -NoProfile -File tools/Test-Migrate-Kps.ps1` for the launcher with simulated credentials, Git and PHP. These checks do not connect to TiDB.
