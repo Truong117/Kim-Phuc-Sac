@@ -5,10 +5,15 @@ param(
     [switch]$Setup,
     [switch]$StatusOnly,
     [string]$RepositoryRoot = (Get-Location).Path,
-    [string]$Php = 'php'
+    [string]$Php = 'php',
+    [ValidateSet('WebsiteLeadPermissionSeeder')][string]$Seeder,
+    [switch]$MigrateFirst
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($Setup -and ($Seeder -or $MigrateFirst)) { throw 'Run -Setup separately from seeding.' }
+if ($MigrateFirst -and !$Seeder) { throw '-MigrateFirst requires -Seeder WebsiteLeadPermissionSeeder.' }
+if ($Seeder) { $Seeder = 'WebsiteLeadPermissionSeeder' }
 $releaseBranch = if ($Environment -eq 'production') { 'main' } else { 'staging' }
 $store = Join-Path $env:LOCALAPPDATA 'KPS\MigrationTool'
 $profilePath = Join-Path $store ($Environment + '.json')
@@ -69,6 +74,15 @@ try {
     & git -C $RepositoryRoot diff --quiet $source -- backend
     if ($LASTEXITCODE -ne 0) { throw 'Local tracked backend differs from target release. Update/stash local work before running; no DB connection attempted.' }
     $receipt.commit = $source
+    if ($Seeder) {
+        $receipt['seeder'] = $Seeder
+        $seederPath = "backend/database/seeders/$Seeder.php"
+        $releaseBlob = & git -C $RepositoryRoot rev-parse --verify "${source}:$seederPath"
+        if ($LASTEXITCODE -ne 0) { throw 'This release does not contain the requested seeder.' }
+        $localBlob = & git -C $RepositoryRoot hash-object "--path=$seederPath" $seederPath
+        if ($LASTEXITCODE -ne 0 -or $localBlob -cne $releaseBlob) { throw 'Seeder differs from the release.' }
+        $seedHash = (Get-FileHash -LiteralPath (Join-Path $RepositoryRoot $seederPath) -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     New-Item -ItemType Directory -Path $temp | Out-Null
     $paths = @(& git -C $RepositoryRoot ls-tree -r --name-only $source -- backend/database/migrations)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot list release migrations.' }
@@ -87,6 +101,12 @@ try {
     $password = Read-Host 'Migrator password' -AsSecureString
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)
     $inputData = @{ profile = $profile; password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer); files = $files; mode = 'plan'; expected_ledger = $null }
+    if ($Seeder) {
+        # Separate modes fail closed if the installed PHP runner is still the old version.
+        $inputData.mode = 'seed-plan'
+        $inputData.seeder = $Seeder
+        $inputData.seeder_sha256 = $seedHash
+    }
     function Invoke-Runner {
         $json = $inputData | ConvertTo-Json -Depth 8 -Compress
         $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
@@ -101,14 +121,61 @@ try {
     Write-Host "Identity verified: $($plan.account); TLS enabled."
     Write-Host "Applied: $($plan.applied_count); pending: $(@($plan.pending).Count)"
     foreach ($name in $plan.pending) { Write-Host "  + $name" }
-    if ($StatusOnly -or @($plan.pending).Count -eq 0) { $receipt.outcome = 'status_ok'; return }
-    # Same password remains in process memory; no second prompt and no credential file.
-    $inputData.mode = 'execute'
+    $pending = @($plan.pending).Count
+    $missing = 0
+    if ($Seeder) {
+        $missing = @($plan.seed.missing_grants).Count
+        $receipt['missing_grants'] = $missing
+        Write-Host "SEEDER: $Seeder | Missing grants: $missing"
+        foreach ($code in $plan.seed.missing_permissions) { Write-Host "  + Permission: $code" }
+        foreach ($grant in $plan.seed.missing_grants) { Write-Host "  + Grant: $grant" }
+        if ($pending -gt 0 -and !$MigrateFirst) {
+            Write-Host 'Seeding needs all migrations applied. Use -MigrateFirst to include all pending migrations.'
+            if (!$StatusOnly) { throw 'Pending migrations. Nothing was changed.' }
+        }
+    }
+    if ($StatusOnly) { $receipt.outcome = 'status_ok'; return }
+    if ($pending -eq 0 -and (!$Seeder -or $missing -eq 0)) {
+        if ($Seeder) { Write-Host 'SEEDER_OK: grants already complete; no changes.' }
+        $receipt.outcome = 'status_ok'
+        return
+    }
+    if ($Seeder) {
+        $action = if ($pending -gt 0) { 'MIGRATE+SEED' } else { 'SEED' }
+        $confirm = "$action $Environment"
+        if ((Read-Host "Type '$confirm' to apply the displayed changes") -cne $confirm) {
+            $receipt.outcome = 'cancelled'
+            throw 'Confirmation did not match. Nothing was changed.'
+        }
+        $inputData.expected_seed = $plan.seed.sha256
+    }
     $inputData.expected_ledger = $plan.ledger_sha256
-    $result = Invoke-Runner
-    $receipt['applied'] = @($result.executed)
+    if ($pending -gt 0) {
+        $inputData.mode = if ($Seeder) { 'seed-migrate' } else { 'execute' }
+        $result = Invoke-Runner
+        $receipt['applied'] = @($result.executed)
+        Write-Host "MIGRATION_OK: $Environment; $($result.applied_count) applied; no pending migrations."
+        if ($Seeder) {
+            # DDL is durable. Only allow the separately committed seed if the preview still matches.
+            $receipt.outcome = 'migrated_seed_incomplete'
+            $inputData.mode = 'seed-plan'
+            $after = Invoke-Runner
+            if (@($after.pending).Count -gt 0 -or $after.seed.sha256 -cne $plan.seed.sha256) {
+                throw 'Database changed during migrations. Preview again without -MigrateFirst.'
+            }
+            $inputData.expected_ledger = $after.ledger_sha256
+        }
+    }
+    if ($Seeder) {
+        if ($missing -gt 0) {
+            $inputData.mode = 'seed-execute'
+            $verified = Invoke-Runner
+            if (@($verified.seed.missing_grants).Count -ne 0) { throw 'Incomplete seeder result.' }
+        }
+        $receipt['verified'] = $true
+        Write-Host "SEEDER_OK: $Environment | $Seeder | 13/13 expected grants verified."
+    }
     $receipt.outcome = 'success'
-    Write-Host "MIGRATION_OK: $Environment; $($result.applied_count) applied; no pending migrations."
 } finally {
     if ($pointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
     if ($password) { $password.Dispose() }

@@ -69,11 +69,8 @@ export default function NotificationDropdown() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const toggleDropdown = () => {
-    setIsOpen((current) => {
-      const next = !current;
-      if (next) void refresh();
-      return next;
-    });
+    if (!isOpen) void refresh();
+    setIsOpen(!isOpen);
   };
 
   const handleNotificationClick = async (notification: UserNotification) => {

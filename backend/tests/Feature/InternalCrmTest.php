@@ -321,6 +321,40 @@ class InternalCrmTest extends TestCase
             ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $both);
     }
 
+    public function test_mine_scopes_customers_and_follow_up_totals_by_current_owner_including_legacy_records(): void
+    {
+        [$seller] = $this->member('SALES_STAFF');
+        [$receiver, $receiverId] = $this->member('SALES_STAFF');
+        [$admin] = $this->member('ADMIN');
+        $this->as($seller);
+        $shared = $this->customer();
+        $this->followUp($shared, '2026-11-19', 'Gọi hôm nay');
+        $legacy = app(CustomerCare::class)->createCustomer($seller, $seller->defaultOrganizationMembership->organization_id, [
+            'name' => 'Hồ sơ cũ', 'channel' => 'PHONE', 'request_key' => (string) Str::uuid(),
+        ], 'contact');
+        $this->followUp($legacy->id, '2026-11-20', 'Gọi ngày mai');
+        $this->as($admin);
+        $this->patchJson('/api/crm/customers/'.$shared.'/assignment', [
+            'membership_id' => $receiverId, 'request_key' => (string) Str::uuid(), 'version' => 1, 'reason' => 'Bàn giao',
+        ])->assertOk();
+
+        $this->as($seller);
+        $this->getJson('/api/crm/customers?mine=1')->assertOk()
+            ->assertJsonPath('data.total', 1)->assertJsonPath('data.data.0.id', $legacy->id)
+            ->assertJsonPath('data.follow_up_summary.today', 0)->assertJsonPath('data.follow_up_summary.upcoming', 1);
+        $this->getJson('/api/crm/customers?mine=1&follow_up=today')->assertOk()->assertJsonPath('data.total', 0);
+        $this->getJson('/api/crm/customers?mine=1&search=KH-'.$shared)->assertOk()->assertJsonPath('data.total', 0);
+        $this->getJson('/api/crm/customers?mine=2')->assertUnprocessable()->assertJsonValidationErrors('mine');
+        $this->as($receiver);
+        $this->getJson('/api/crm/customers?mine=1&follow_up=today')->assertOk()
+            ->assertJsonPath('data.total', 1)->assertJsonPath('data.data.0.id', $shared)
+            ->assertJsonPath('data.follow_up_summary.today', 1)->assertJsonPath('data.follow_up_summary.upcoming', 0);
+        foreach (['', '?mine=0'] as $suffix) {
+            $this->getJson('/api/crm/customers'.$suffix)->assertOk()->assertJsonPath('data.total', 2)
+                ->assertJsonPath('data.follow_up_summary.today', 1)->assertJsonPath('data.follow_up_summary.upcoming', 1);
+        }
+    }
+
     public function test_follow_up_totals_span_every_page_of_customers(): void
     {
         [$sales] = $this->member('SALES_STAFF');

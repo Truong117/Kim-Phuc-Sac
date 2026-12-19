@@ -15,6 +15,7 @@ import {
   type CrmOpportunity,
   type CrmPerson,
   type CrmStage,
+  type CrmWebsiteLead,
 } from "@/services/crmService";
 import type { CrmAction } from "@/components/crm/CrmCustomerDetails";
 import { isDateOnlySelectable } from "@/utils/dateOnly";
@@ -29,18 +30,33 @@ const transitions: Record<CrmStage, CrmStage[]> = {
 
 export default function CrmForm({
   action,
+  leads,
   opportunity,
   today,
   onClose,
   onSave,
 }: {
   action: CrmAction;
+  leads?: CrmWebsiteLead[];
   opportunity?: CrmOpportunity;
   today: string;
   onClose: () => void;
   onSave: (values: CrmFormValues, requestKey: string) => Promise<void>;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "crm" });
+  const { t: translate } = useTranslation();
+  const eligible = (leads ?? []).filter(
+    (lead): lead is Required<CrmWebsiteLead> =>
+      lead.can_complete === true &&
+      (lead.status === "NEW" || lead.status === "IN_PROGRESS") &&
+      typeof lead.revision === "number",
+  );
+  const [complete, setComplete] = useState(false);
+  const [leadId, setLeadId] = useState("");
+  const selectedLead =
+    eligible.length === 1
+      ? eligible[0]
+      : eligible.find((lead) => String(lead.id) === leadId);
   const [form, setForm] = useState<CrmFormValues>({
     name: "",
     channel: "",
@@ -93,7 +109,13 @@ export default function CrmForm({
       event.currentTarget.querySelector<HTMLButtonElement>("#crm-due")?.focus();
       return;
     }
-    const contents = JSON.stringify(form);
+    if (complete && !selectedLead) {
+      setError(t("leadConflict"));
+      return;
+    }
+    const values =
+      complete && selectedLead ? { ...form, completeLead: selectedLead } : form;
+    const contents = JSON.stringify(values);
     if (operation.current?.contents !== contents) {
       operation.current = { key: crypto.randomUUID(), contents };
     }
@@ -101,13 +123,27 @@ export default function CrmForm({
     setBusy(true);
     setError("");
     try {
-      await onSave(form, operation.current.key);
+      await onSave(values, operation.current.key);
     } catch (failure) {
-      setError(
-        failure instanceof ApiServiceError && failure.status > 0
-          ? failure.message
-          : t("saveError"),
-      );
+      if (
+        complete &&
+        failure instanceof ApiServiceError &&
+        failure.status === 409
+      ) {
+        setError(t("leadConflict"));
+      } else if (
+        complete &&
+        failure instanceof ApiServiceError &&
+        [403, 404, 503].includes(failure.status)
+      ) {
+        setError(t("leadUnavailable"));
+      } else {
+        setError(
+          failure instanceof ApiServiceError && failure.status > 0
+            ? failure.message
+            : t("saveError"),
+        );
+      }
     } finally {
       pending.current = false;
       setBusy(false);
@@ -121,9 +157,10 @@ export default function CrmForm({
   return (
     <Modal
       isOpen
+      aboveNavigation
       onClose={close}
       ariaLabelledBy="crm-form-title"
-      className="max-w-lg p-5 kps-ai-theme"
+      className="max-h-[95dvh] max-w-lg overflow-y-auto p-5 kps-ai-theme"
     >
       <h2
         id="crm-form-title"
@@ -216,6 +253,7 @@ export default function CrmForm({
               <TextArea
                 id="crm-services"
                 required
+                disabled={busy}
                 maxLength={2100}
                 placeholder={t("servicesHint")}
                 value={form.services}
@@ -227,11 +265,61 @@ export default function CrmForm({
               <TextArea
                 id="crm-result"
                 required
+                disabled={busy}
+                placeholder={t("resultHint")}
                 maxLength={1000}
                 value={form.result}
                 onChange={(value) => change("result", value)}
               />
             </div>
+            {eligible.length > 0 && (
+              <div className="space-y-3 rounded-lg bg-kps-primary/5 p-3 text-sm text-gray-800 dark:bg-brand-300/10 dark:text-gray-100">
+                <label className="flex cursor-pointer items-start gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-kps-primary dark:accent-brand-300"
+                    checked={complete}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setComplete(event.target.checked);
+                      setLeadId("");
+                      setError("");
+                    }}
+                  />
+                  <span>
+                    {t("completeLead")}
+                    {eligible.length === 1 && (
+                      <span className="ms-1 inline-block font-semibold text-kps-primary dark:text-brand-200">
+                        {eligible[0].code}
+                      </span>
+                    )}
+                  </span>
+                </label>
+                {complete && eligible.length > 1 && (
+                  <div>
+                    <Label htmlFor="crm-lead">{t("chooseLead")}</Label>
+                    <Select
+                      id="crm-lead"
+                      required
+                      disabled={busy}
+                      value={leadId}
+                      onChange={(id) => {
+                        setLeadId(id);
+                        setError("");
+                      }}
+                      placeholder={t("chooseLeadHint")}
+                      options={eligible.map((lead) => ({
+                        value: String(lead.id),
+                        label:
+                          lead.code +
+                          " · " +
+                          translate("websiteLeads.status." + lead.status),
+                      }))}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
         {action === "assignment" && (

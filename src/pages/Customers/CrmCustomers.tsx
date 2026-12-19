@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import PageMeta from "@/components/common/PageMeta";
-import PageBreadCrumb from "@/components/common/PageBreadCrumb";
+import { useCustomerSplitView } from "@/hooks/useCustomerSplitView";
+import { PlusIcon, SearchIcon } from "@/icons";
 import ComponentCard from "@/components/common/ComponentCard";
 import Input from "@/components/form/input/InputField";
 import Button from "@/components/ui/button/Button";
@@ -28,30 +28,42 @@ import {
   type CrmOpportunity,
 } from "@/services/crmService";
 
-export default function CrmCustomers() {
+export default function CrmCustomers({
+  withLeads,
+  onLeadCompleted,
+}: {
+  withLeads: boolean;
+  onLeadCompleted?: () => void;
+}) {
   const { t } = useTranslation("common", { keyPrefix: "crm" });
   const navigate = useNavigate();
-  const customerId = Number(useParams().id) || null;
+  const routeId = Number(useParams().id) || null;
+  const split = useCustomerSplitView();
   const dialog = useModal();
   const [mode, setMode] = useState<{
     action: CrmAction;
     opportunity?: CrmOpportunity;
+    customer?: CrmCustomerDetail;
   }>({ action: "new" });
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [followUp, setFollowUp] = useState<CrmFollowUpWindow>();
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
-  const listKey = JSON.stringify([followUp, query, page, revision]);
+  const [capabilities, setCapabilities] = useState<Awaited<
+    ReturnType<typeof getCrmCapabilities>
+  > | null>(null);
+  const [shared, setShared] = useState(false);
+  const canChooseScope = withLeads && capabilities?.prefer_assigned === true;
+  const mine = canChooseScope && !shared;
+  const listKey = JSON.stringify([followUp, query, page, revision, mine]);
   const [listResult, setListResult] = useState<{
     key: string;
     value: Awaited<ReturnType<typeof getCrmCustomers>> | null;
   }>();
   const list = listResult?.key === listKey ? listResult.value : undefined;
+  const customerId = routeId ?? (split ? (list?.data[0]?.id ?? null) : null);
   const [detail, setDetail] = useState<CrmCustomerDetail | null>(null);
-  const [capabilities, setCapabilities] = useState<Awaited<
-    ReturnType<typeof getCrmCapabilities>
-  > | null>(null);
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [message, setMessage] = useState("");
@@ -103,7 +115,7 @@ export default function CrmCustomers() {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    getCrmCustomers(query, page, controller.signal, followUp)
+    getCrmCustomers(query, page, controller.signal, followUp, mine)
       .then((value) => {
         if (controller.signal.aborted) return;
         if (followUp && !value.follow_up_summary) {
@@ -122,7 +134,7 @@ export default function CrmCustomers() {
           setListResult({ key: listKey, value: null });
       });
     return () => controller.abort();
-  }, [ready, query, page, followUp, listKey]);
+  }, [ready, query, page, followUp, listKey, mine]);
 
   useEffect(() => {
     if (!ready || customerId === null) return;
@@ -147,7 +159,8 @@ export default function CrmCustomers() {
   }, [ready, customerId, revision, t]);
 
   const open = (action: CrmAction, opportunity?: CrmOpportunity) => {
-    setMode({ action, opportunity });
+    // Keep the customer and linked request revisions the user saw when opening the form.
+    setMode({ action, opportunity, customer: selectedCustomer ?? undefined });
     setMessage("");
     dialog.openModal();
   };
@@ -161,6 +174,7 @@ export default function CrmCustomers() {
   };
 
   const save = async (values: CrmFormValues, requestKey: string) => {
+    const customer = mode.customer;
     if (mode.action === "new") {
       const created = await createCrmCustomer(requestKey, values);
       void navigate("/customers/" + created.id);
@@ -168,16 +182,25 @@ export default function CrmCustomers() {
       setQuery("");
       setSearch("");
       setFollowUp(undefined);
-    } else if (detail) {
+    } else {
+      if (!customer || (values.completeLead && !onLeadCompleted)) {
+        throw new ApiServiceError(409, t("leadConflict"));
+      }
       if (mode.action === "assignment")
-        await assignCrmCustomer(detail, requestKey, values);
+        await assignCrmCustomer(customer, requestKey, values);
       else if (mode.action === "stage" && mode.opportunity)
-        await updateCrmOpportunity(detail.id, mode.opportunity, values);
+        await updateCrmOpportunity(customer.id, mode.opportunity, values);
       else if (mode.action !== "stage")
-        await recordCrmActivity(detail.id, mode.action, requestKey, values);
+        await recordCrmActivity(customer.id, mode.action, requestKey, values);
     }
     dialog.closeModal();
     setRevision((value) => value + 1);
+    if (values.completeLead) {
+      setDetail(null);
+      onLeadCompleted?.();
+      setMessage(t("savedWithLead", { code: values.completeLead.code }));
+      return;
+    }
     setMessage(
       t(
         ["assignment", "stage"].includes(mode.action)
@@ -189,12 +212,15 @@ export default function CrmCustomers() {
 
   return (
     <>
-      <PageMeta
-        title={t("title") + " | KIM PHỤC SẮC"}
-        description={t("description")}
-      />
-      <PageBreadCrumb pageTitle={t("title")} />
-      <div className="space-y-4 kps-ai-theme">
+      <div className="space-y-4">
+        {!split && routeId && (
+          <Link
+            to="/customers"
+            className="inline-flex min-h-11 items-center text-sm font-medium text-kps-primary dark:text-brand-200"
+          >
+            {t("back")}
+          </Link>
+        )}
         {message && (
           <p
             role="status"
@@ -239,7 +265,7 @@ export default function CrmCustomers() {
             </Button>
           </ComponentCard>
         )}
-        {ready && (!list || list.follow_up_summary) && (
+        {ready && (split || !routeId) && (!list || list.follow_up_summary) && (
           <CrmFollowUpReminders
             summary={list?.follow_up_summary}
             selected={followUp}
@@ -248,127 +274,161 @@ export default function CrmCustomers() {
           />
         )}
         {ready && (
-          <div className="grid items-start gap-4 xl:grid-cols-2">
-            <ComponentCard
-              title={t("list")}
-              desc={list ? t("listCount", { count: list.total }) : undefined}
-              fillHeight
-              className={
-                selectedCustomer
-                  ? "min-w-0 xl:self-stretch xl:contain-size"
-                  : "min-w-0"
-              }
-            >
-              <div className="flex shrink-0 flex-wrap justify-between gap-2">
-                <form
-                  className="grid max-w-92 min-w-0 flex-auto grid-cols-[minmax(0,1fr)_auto] gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    setQuery(search.trim());
-                    setPage(1);
-                  }}
-                >
-                  <Input
-                    aria-label={t("search")}
-                    placeholder={t("search")}
-                    maxLength={200}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                  <Button size="sm" type="submit" variant="outline">
-                    {t("searchAction")}
-                  </Button>
-                </form>
-                {capabilities?.can_create && (
-                  <Button type="button" size="sm" onClick={() => open("new")}>
-                    {t("actions.new")}
-                  </Button>
-                )}
-              </div>
-              <ul
-                key={`${followUp ?? "all"}:${query}:${page}`}
-                aria-label={t("list")}
-                aria-busy={list === undefined}
-                className="min-h-0 flex-1 divide-y divide-gray-200 overflow-y-auto dark:divide-gray-700"
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+            {(split || !routeId) && (
+              <ComponentCard
+                title={t("list")}
+                desc={
+                  <>
+                    {list && t("listCount", { count: list.total })}
+                    {canChooseScope ? (
+                      <select
+                        aria-label={t("scope")}
+                        value={mine ? "mine" : "shared"}
+                        className="ms-1.5 max-w-full rounded bg-white text-sm text-kps-primary focus-visible:outline-kps-primary dark:bg-gray-900 dark:text-brand-200"
+                        onChange={(event) => {
+                          setShared(event.target.value === "shared");
+                          setPage(1);
+                          if (routeId) void navigate("/customers");
+                        }}
+                      >
+                        <option value="mine">{t("mine")}</option>
+                        <option value="shared">{t("shared")}</option>
+                      </select>
+                    ) : list && withLeads ? (
+                      " · " + t("company")
+                    ) : null}
+                  </>
+                }
+                action={
+                  capabilities?.can_create && (
+                    <Button type="button" size="sm" onClick={() => open("new")}>
+                      <PlusIcon className="size-4" aria-hidden="true" />{" "}
+                      {t("actions.new")}
+                    </Button>
+                  )
+                }
+                fillHeight
+                className={
+                  selectedCustomer
+                    ? "min-w-0 lg:self-stretch lg:contain-size"
+                    : "min-w-0"
+                }
               >
-                {list?.data.map((customer) => (
-                  <li key={customer.id}>
-                    <Link
-                      to={"/customers/" + customer.id}
-                      aria-current={
-                        customerId === customer.id ? "page" : undefined
-                      }
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-sm hover:bg-gray-50 aria-[current=page]:bg-kps-primary/10 dark:hover:bg-gray-800"
-                    >
-                      <span className="min-w-0">
-                        <span className="block font-semibold break-words text-gray-900 dark:text-gray-100">
-                          {customer.name}
-                        </span>
-                        <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {customer.code}
-                          {customer.channel &&
-                            " · " +
-                              t("channels." + customer.channel, {
-                                defaultValue: customer.channel,
-                              })}
-                        </span>
-                        {followUp && customer.next_follow_up && (
-                          <span className="mt-1 block text-xs font-medium break-words text-kps-primary dark:text-brand-200">
-                            <time dateTime={customer.next_follow_up.due_on}>
-                              {formatDateOnly(customer.next_follow_up.due_on)}
-                            </time>
-                            {" · "}
-                            {customer.next_follow_up.title}
-                          </span>
-                        )}
-                      </span>
-                      <span className="text-gray-700 dark:text-gray-300">
-                        {customer.owner_name || t("unassigned")}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-                {list?.data.length === 0 && (
-                  <li className="text-sm text-gray-600 dark:text-gray-400">
-                    {t(
-                      followUp && !query
-                        ? "reminders.empty." + followUp
-                        : "emptyCustomers",
-                    )}
-                  </li>
-                )}
-                {list === undefined && (
-                  <li className="text-sm text-gray-600 dark:text-gray-400">
-                    {t("loading")}
-                  </li>
-                )}
-              </ul>
-              {list && list.last_page > 1 && (
-                <div className="flex shrink-0 items-center justify-between gap-2 text-sm text-gray-700 dark:text-gray-300">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={page <= 1}
-                    onClick={() => setPage(page - 1)}
+                <div className="flex shrink-0 flex-wrap justify-between gap-2">
+                  <form
+                    className="grid min-w-0 flex-auto grid-cols-[minmax(0,1fr)_auto] gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setQuery(search.trim());
+                      setPage(1);
+                      if (routeId) void navigate("/customers");
+                    }}
                   >
-                    {t("previous")}
-                  </Button>
-                  <span>
-                    {list.current_page} / {list.last_page}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={page >= list.last_page}
-                    onClick={() => setPage(page + 1)}
-                  >
-                    {t("next")}
-                  </Button>
+                    <div className="relative">
+                      <Input
+                        className="ps-10!"
+                        aria-label={t("search")}
+                        placeholder={t("search")}
+                        maxLength={200}
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                      />
+                      <SearchIcon
+                        aria-hidden="true"
+                        className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 fill-gray-500 dark:fill-gray-400"
+                      />
+                    </div>
+                    <Button size="sm" type="submit" variant="outline">
+                      {t("searchAction")}
+                    </Button>
+                  </form>
                 </div>
-              )}
-            </ComponentCard>
+                <ul
+                  key={`${followUp ?? "all"}:${query}:${page}`}
+                  aria-label={t("list")}
+                  aria-busy={list === undefined}
+                  className="min-h-0 flex-1 divide-y divide-gray-200 overflow-y-auto dark:divide-gray-700"
+                >
+                  {list?.data.map((customer) => (
+                    <li key={customer.id}>
+                      <Link
+                        to={"/customers/" + customer.id}
+                        aria-current={
+                          customerId === customer.id ? "page" : undefined
+                        }
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-s-3 border-transparent px-2 py-2.5 text-sm hover:bg-gray-50 aria-[current=page]:border-kps-primary aria-[current=page]:bg-kps-primary/10 dark:hover:bg-gray-800"
+                      >
+                        <span className="min-w-0">
+                          <span className="block font-semibold break-words text-gray-900 dark:text-gray-100">
+                            {customer.name}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            {customer.code}
+                            {customer.channel &&
+                              " · " +
+                                t("channels." + customer.channel, {
+                                  defaultValue: customer.channel,
+                                })}
+                          </span>
+                          {followUp && customer.next_follow_up && (
+                            <span className="mt-1 block text-xs font-medium break-words text-kps-primary dark:text-brand-200">
+                              <time dateTime={customer.next_follow_up.due_on}>
+                                {formatDateOnly(customer.next_follow_up.due_on)}
+                              </time>
+                              {" · "}
+                              {customer.next_follow_up.title}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-gray-700 dark:text-gray-300">
+                          {customer.owner_name || t("unassigned")}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                  {list?.data.length === 0 && (
+                    <li className="text-sm text-gray-600 dark:text-gray-400">
+                      {t(
+                        followUp && !query
+                          ? "reminders.empty." + followUp
+                          : "emptyCustomers",
+                      )}
+                    </li>
+                  )}
+                  {list === undefined && (
+                    <li className="text-sm text-gray-600 dark:text-gray-400">
+                      {t("loading")}
+                    </li>
+                  )}
+                </ul>
+                {list && list.last_page > 1 && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 text-sm text-gray-700 dark:text-gray-300">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={page <= 1}
+                      onClick={() => setPage(page - 1)}
+                    >
+                      {t("previous")}
+                    </Button>
+                    <span>
+                      {list.current_page} / {list.last_page}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={page >= list.last_page}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      {t("next")}
+                    </Button>
+                  </div>
+                )}
+              </ComponentCard>
+            )}
             {selectedCustomer && (
               <CrmCustomerDetails customer={selectedCustomer} open={open} />
             )}
@@ -383,6 +443,7 @@ export default function CrmCustomers() {
       {dialog.isOpen && capabilities && (
         <CrmForm
           action={mode.action}
+          leads={onLeadCompleted ? mode.customer?.website_leads : undefined}
           opportunity={mode.opportunity}
           today={capabilities.business_date}
           onClose={dialog.closeModal}

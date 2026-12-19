@@ -1,4 +1,5 @@
 import { apiRequest } from "@/services/apiClient";
+import type { WebsiteLeadStatus } from "@/types/websiteLeads";
 
 export const crmChannels = [
   "FANPAGE",
@@ -17,7 +18,12 @@ export type CrmFollowUpSummary = {
   upcoming: number;
 };
 export type CrmActivityKind =
-  "INTAKE" | "OPPORTUNITY" | "CONSULTATION" | "FOLLOW_UP" | "HANDOFF";
+  | "INTAKE"
+  | "OPPORTUNITY"
+  | "CONSULTATION"
+  | "FOLLOW_UP"
+  | "HANDOFF"
+  | "WEBSITE_LEAD";
 
 export type CrmTask = { id: number; title: string; revision: number };
 export type CrmPerson = { id: number; name: string };
@@ -46,7 +52,15 @@ export type CrmActivity = {
   due_on: string | null;
   services: { name: string }[];
 };
+export type CrmWebsiteLead = {
+  id: number;
+  code: string;
+  status?: WebsiteLeadStatus;
+  revision?: number;
+  can_complete?: boolean;
+};
 export type CrmCustomerDetail = CrmCustomer & {
+  website_leads?: CrmWebsiteLead[];
   can_consult?: boolean;
   can_update: boolean;
   can_assign: boolean;
@@ -68,6 +82,7 @@ export type CrmDraftSelection = {
   expected_revision?: number;
 };
 export type CrmFormValues = {
+  completeLead?: { id: number; code: string; revision: number };
   name: string;
   channel: CrmChannel | "";
   contact: string;
@@ -95,6 +110,7 @@ export const getCrmCapabilities = (signal?: AbortSignal) =>
     enabled: boolean;
     ready: boolean;
     can_create: boolean;
+    prefer_assigned?: boolean;
     business_date: string;
   }>("/capabilities", { signal });
 
@@ -103,8 +119,10 @@ export const getCrmCustomers = (
   page: number,
   signal?: AbortSignal,
   followUp?: CrmFollowUpWindow,
+  mine = false,
 ) => {
   const params = new URLSearchParams({ search: query, page: String(page) });
+  if (mine) params.set("mine", "1");
   if (followUp) params.set("follow_up", followUp);
   return crm<{
     data: CrmCustomer[];
@@ -141,6 +159,10 @@ export const recordCrmActivity = (
   const details =
     kind === "CONSULTATION"
       ? {
+          ...(form.completeLead && {
+            complete_website_lead_id: form.completeLead.id,
+            expected_lead_revision: form.completeLead.revision,
+          }),
           result: form.result.trim(),
           services: form.services
             .split(/\r?\n/)

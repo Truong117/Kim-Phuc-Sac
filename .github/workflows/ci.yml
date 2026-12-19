@@ -287,6 +287,11 @@ jobs:
         run: php artisan test --filter='AuthenticationTest|WorkspaceAccessTest|PermissionMiddlewareTest|AiGatewayTest|WorkReportBudgetRecoveryTest|HealthEndpointTest'
       - name: Verify WordPress consultation connector
         run: php ../wordpress/kps-lead-connector/tests/run.php
+      - name: Verify migration and permission seeder guards offline
+        run: |
+          php ../tools/test-kps-migrate.php
+          php ../tools/test-kps-seeder.php
+          pwsh -NoProfile -File ../tools/Test-Migrate-Kps.ps1
       - name: Verify staging AI acceptance loader
         run: php ../tools/test-kps-ai-acceptance.php
       - name: Parse PowerShell acceptance loader

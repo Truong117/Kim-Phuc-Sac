@@ -16,6 +16,9 @@ class WebsiteLeadPermissionSeeder extends Seeder
             foreach (['view' => 'Xem yêu cầu website', 'manage' => 'Quản lý yêu cầu website', 'receive' => 'Nhận tư vấn website'] as $suffix => $name) {
                 $permission = Permission::query()->firstOrCreate(['code' => 'leads.website.'.$suffix], ['name' => $name, 'module' => 'website_leads']);
                 $roles = ['OWNER', 'ADMIN', 'SALES_MANAGER'];
+                if ($suffix !== 'receive') {
+                    $roles[] = 'EXECUTIVE_ASSISTANT';
+                }
                 if ($suffix !== 'manage') {
                     $roles[] = 'SALES_STAFF';
                 }

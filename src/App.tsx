@@ -44,8 +44,9 @@ import { createWeeklyPlanV3NavigationWindow } from "./utils/weeklyPlanV3Navigati
 const FacebookAnalytics = lazy(
   () => import("./pages/SocialAnalytics/FacebookAnalytics"),
 );
-const CrmCustomers = lazy(() => import("./pages/Customers/CrmCustomers"));
-const WebsiteLeads = lazy(() => import("./pages/WebsiteLeads/WebsiteLeads"));
+const CustomersWorkspace = lazy(
+  () => import("./pages/Customers/CustomersWorkspace"),
+);
 const SpaLayout = lazy(() => import("./features/spa/components/SpaLayout"));
 const SpaCustomers = lazy(() => import("./pages/Spa/SpaCustomers"));
 const SpaReception = lazy(() => import("./pages/Spa/SpaReception"));
@@ -128,7 +129,7 @@ export default function App() {
                     path="/website-leads/:id?"
                     element={
                       <Suspense fallback={<AuthLoadingScreen />}>
-                        <WebsiteLeads />
+                        <CustomersWorkspace tab="leads" />
                       </Suspense>
                     }
                   />
@@ -193,7 +194,7 @@ export default function App() {
                     path="/customers/:id?"
                     element={
                       <Suspense fallback={<AuthLoadingScreen />}>
-                        <CrmCustomers />
+                        <CustomersWorkspace tab="customers" />
                       </Suspense>
                     }
                   />

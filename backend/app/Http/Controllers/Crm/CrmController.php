@@ -9,6 +9,8 @@ use App\Services\Crm\CrmCustomers;
 use App\Services\Crm\CrmReportDraft;
 use App\Services\KpsMembershipResolver;
 use App\Services\ReportClock;
+use App\Services\WebsiteLeads\WebsiteLeadCrm;
+use App\Services\WebsiteLeads\WebsiteLeadWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -21,7 +23,7 @@ final class CrmController extends Controller
         private readonly CrmCustomers $customers,
     ) {}
 
-    public function capabilities(Request $request): JsonResponse
+    public function capabilities(Request $request, WebsiteLeadCrm $leads): JsonResponse
     {
         $member = $this->member($request);
         $enabled = (bool) config('crm.enabled');
@@ -30,6 +32,7 @@ final class CrmController extends Controller
         return $this->response([
             'enabled' => $enabled, 'ready' => $ready,
             'can_create' => $ready && $this->access->scopes($member, 'customers.create') !== [],
+            'prefer_assigned' => $ready && $leads->preferAssigned($request->user()),
             'business_date' => app(ReportClock::class)->businessDate(),
         ]);
     }
@@ -41,14 +44,18 @@ final class CrmController extends Controller
             'search' => ['nullable', 'string', 'max:200'],
             'page' => ['nullable', 'integer', 'min:1'],
             'follow_up' => ['nullable', 'string', Rule::in(['today', 'upcoming'])],
+            'mine' => ['sometimes', 'boolean'],
         ]);
 
-        return $this->response($this->customers->index($member, $input['search'] ?? null, $input['follow_up'] ?? null));
+        return $this->response($this->customers->index($member, $input['search'] ?? null, $input['follow_up'] ?? null, $request->boolean('mine')));
     }
 
-    public function show(Request $request, int $id): JsonResponse
+    public function show(Request $request, int $id, WebsiteLeadCrm $leads): JsonResponse
     {
-        return $this->response($this->customers->detail($this->member($request, true), $id));
+        $member = $this->member($request, true);
+        $detail = $this->customers->detail($member, $id);
+
+        return $this->response([...$detail, 'website_leads' => $leads->forCustomer($member, $id)]);
     }
 
     public function store(Request $request): JsonResponse
@@ -64,7 +71,7 @@ final class CrmController extends Controller
         return $this->response(['id' => $this->customers->create($member, $input)], 201);
     }
 
-    public function record(Request $request, int $id): JsonResponse
+    public function record(Request $request, int $id, WebsiteLeadWorkflow $leads): JsonResponse
     {
         $member = $this->member($request, true);
         $input = $request->validate([
@@ -75,9 +82,11 @@ final class CrmController extends Controller
             'services' => ['required_if:kind,CONSULTATION', 'array', 'list', 'min:1', 'max:10'],
             'services.*' => ['required', 'string', 'max:200'],
             'due_on' => ['required_if:kind,FOLLOW_UP', 'nullable', 'date_format:Y-m-d'],
+            'complete_website_lead_id' => ['missing_unless:kind,CONSULTATION', 'required_with:expected_lead_revision', 'integer', 'min:1'],
+            'expected_lead_revision' => ['missing_unless:kind,CONSULTATION', 'required_with:complete_website_lead_id', 'integer', 'min:0'],
         ]);
 
-        return $this->response(['id' => $this->customers->record($member, $id, $input)], 201);
+        return $this->response(['id' => $this->customers->record($member, $id, $input, $leads)], 201);
     }
 
     public function assignees(Request $request): JsonResponse

@@ -32,7 +32,7 @@ class AuthorizationSeederTest extends TestCase
             'is_system' => true,
         ]);
         $this->assertDatabaseCount('permissions', 45);
-        $this->assertDatabaseCount('role_permissions', 208);
+        $this->assertDatabaseCount('role_permissions', 210);
 
         $this->assertDatabaseCount('users', 0);
         $this->assertDatabaseCount('departments', 0);
@@ -48,7 +48,7 @@ class AuthorizationSeederTest extends TestCase
         $expectedGrantCounts = [
             'OWNER' => 44,
             'ADMIN' => 45,
-            'EXECUTIVE_ASSISTANT' => 37,
+            'EXECUTIVE_ASSISTANT' => 39,
             'HR_MANAGER' => 12,
             'DEPARTMENT_MANAGER' => 9,
             'OFFICE_STAFF' => 5,
@@ -83,6 +83,8 @@ class AuthorizationSeederTest extends TestCase
         $this->assertSeededScope('EXECUTIVE_ASSISTANT', 'dashboard.view', DataScope::ORGANIZATION);
         $this->assertSeededScope('EXECUTIVE_ASSISTANT', 'users.update', DataScope::ORGANIZATION);
         $this->assertSeededScope('EXECUTIVE_ASSISTANT', 'audit.view', DataScope::ORGANIZATION);
+        $this->assertSeededScope('EXECUTIVE_ASSISTANT', 'leads.website.view', DataScope::ORGANIZATION);
+        $this->assertSeededScope('EXECUTIVE_ASSISTANT', 'leads.website.manage', DataScope::ORGANIZATION);
         $this->assertSeededScope('HR_MANAGER', 'dashboard.view', DataScope::OWN);
         $this->assertSeededScope('HR_MANAGER', 'reports.create', DataScope::OWN);
         $this->assertSeededScope('HR_MANAGER', 'reports.view', DataScope::OWN);

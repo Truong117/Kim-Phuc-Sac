@@ -1,101 +1,137 @@
-import PageBreadCrumb from "@/components/common/PageBreadCrumb";
-import PageMeta from "@/components/common/PageMeta";
-import Button from "@/components/ui/button/Button";
-import LeadDetail from "@/components/website-leads/LeadDetail";
-import LeadList from "@/components/website-leads/LeadList";
-import Forbidden from "@/pages/OtherPage/Forbidden";
-import {
-  getWebsiteLeadCapabilities,
-  websiteLeadsEnabled,
-} from "@/services/websiteLeadService";
-import type { WebsiteLeadCapabilities } from "@/types/websiteLeads";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
+import LeadDetail from "@/components/website-leads/LeadDetail";
+import LeadList from "@/components/website-leads/LeadList";
+import LeadToolbar from "@/components/website-leads/LeadToolbar";
+import { useCustomerSplitView } from "@/hooks/useCustomerSplitView";
+import {
+  getWebsiteLeads,
+  type LeadFilters,
+} from "@/services/websiteLeadService";
+import type {
+  WebsiteLeadCapabilities,
+  WebsiteLeadListResponse,
+} from "@/types/websiteLeads";
 
-export default function WebsiteLeads() {
+export default function WebsiteLeads({
+  capabilities,
+  onNewCount,
+}: {
+  capabilities: WebsiteLeadCapabilities;
+  onNewCount: (count: number) => void;
+}) {
   const { t } = useTranslation();
-  const { id } = useParams<{ id: string }>();
-  const [capabilities, setCapabilities] =
-    useState<WebsiteLeadCapabilities | null>(null);
-  const [error, setError] = useState(false);
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const split = useCustomerSplitView();
+  const [filters, setFilters] = useState<LeadFilters>({});
+  const [page, setPage] = useState(1);
   const [version, setVersion] = useState(0);
-  const numericId = Number(id);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const [search, setSearch] = useState("");
+  const [response, setResponse] = useState<WebsiteLeadListResponse | null>();
+  const [loading, setLoading] = useState(true);
+  const showList = split || !id;
+  const selectedId = id
+    ? Number(id)
+    : split
+      ? response?.data[0]?.id
+      : undefined;
 
   useEffect(() => {
-    if (!websiteLeadsEnabled) return;
     const controller = new AbortController();
-    void getWebsiteLeadCapabilities(controller.signal)
-      .then(setCapabilities)
+    void getWebsiteLeads(page, controller.signal, filters)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        if (value.meta.new_count !== undefined)
+          onNewCount(value.meta.new_count);
+        if (page > value.meta.last_page && value.meta.last_page > 0) {
+          setPage(value.meta.last_page);
+          return;
+        }
+        setResponse(value);
+        setLoading(false);
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setError(true);
+        if (controller.signal.aborted) return;
+        setResponse(null);
+        setLoading(false);
       });
     return () => controller.abort();
-  }, [version]);
+  }, [filters, page, version, onNewCount]);
 
-  const enabled = websiteLeadsEnabled && capabilities?.enabled;
+  const changeList = (next: LeadFilters, nextPage = 1) => {
+    if (id) void navigate("/website-leads", { replace: true });
+    setFilters(next);
+    setPage(nextPage);
+    setLoading(true);
+    setResponse(undefined);
+    setVersion((v) => v + 1);
+  };
+  const refresh = () => {
+    setLoading(true);
+    setVersion((v) => v + 1);
+  };
   return (
-    <>
-      <PageMeta
-        title={`${t("websiteLeads.title")} | KIM PHỤC SẮC`}
-        description={t("websiteLeads.description")}
-      />
-      <PageBreadCrumb pageTitle={t("websiteLeads.title")} />
-      {!websiteLeadsEnabled || capabilities?.enabled === false ? (
-        <p className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
-          {t("websiteLeads.disabled")}
-        </p>
-      ) : error ? (
-        <div className="space-y-4">
-          <p
-            role="alert"
-            className="text-sm text-error-600 dark:text-error-400"
-          >
-            {t("websiteLeads.loadError")}
-          </p>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setError(false);
-              setVersion((value) => value + 1);
-            }}
-          >
-            {t("websiteLeads.retry")}
-          </Button>
-        </div>
-      ) : !capabilities ? (
-        <p
-          role="status"
-          className="py-10 text-center text-gray-500 dark:text-gray-400"
-        >
-          {t("websiteLeads.loading")}
-        </p>
-      ) : !capabilities.can_view ? (
-        <Forbidden />
+    <div className="space-y-4">
+      {showList ? (
+        <LeadToolbar
+          capabilities={capabilities}
+          filters={filters}
+          onChange={changeList}
+          search={search}
+          setSearch={setSearch}
+        />
       ) : (
-        enabled && (
-          <div className="space-y-6">
-            <p className="max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-              {t("websiteLeads.description")}
-            </p>
-            {id ? (
-              Number.isSafeInteger(numericId) && numericId > 0 ? (
-                <LeadDetail
-                  key={numericId}
-                  id={numericId}
-                  editable={capabilities.can_manage || capabilities.can_receive}
-                />
-              ) : (
-                <p role="alert" className="text-gray-600 dark:text-gray-400">
-                  {t("websiteLeads.notFound")}
-                </p>
-              )
-            ) : (
-              <LeadList />
-            )}
-          </div>
-        )
+        <Link
+          to="/website-leads"
+          className="inline-flex min-h-11 items-center text-sm font-medium text-kps-primary dark:text-brand-200"
+        >
+          {t("websiteLeads.back")}
+        </Link>
       )}
-    </>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        {showList && (
+          <LeadList
+            response={response}
+            selectedId={selectedId}
+            manager={capabilities.can_manage}
+            loading={loading}
+            onRefresh={() => {
+              refresh();
+              setDetailVersion((v) => v + 1);
+            }}
+            onPage={(p) => changeList(filters, p)}
+            onClear={
+              filters.q || filters.status || filters.assignee_id !== undefined
+                ? () => {
+                    setSearch("");
+                    changeList({});
+                  }
+                : undefined
+            }
+          />
+        )}
+        {selectedId !== undefined &&
+          (Number.isSafeInteger(selectedId) &&
+          selectedId > 0 &&
+          (!id || String(selectedId) === id) ? (
+            <LeadDetail
+              key={selectedId + "-" + detailVersion}
+              id={selectedId}
+              capabilities={capabilities}
+              onSaved={refresh}
+            />
+          ) : (
+            <p
+              role="alert"
+              className="text-sm text-gray-600 dark:text-gray-400"
+            >
+              {t("websiteLeads.notFound")}
+            </p>
+          ))}
+      </div>
+    </div>
   );
 }

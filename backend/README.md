@@ -101,7 +101,14 @@ Expected response:
 
 Render terminates public HTTPS before this image's HTTP Caddy listener. For signed WordPress ingress only, opt in with `KPS_WEBSITE_LEADS_TRUST_RENDER_PROXY=true`, pin `KPS_WEBSITE_LEADS_RENDER_HOST` to the exact service `*.onrender.com` hostname, and set `KPS_WEBSITE_LEADS_TRUSTED_PROXIES` to the independently verified proxy IP/CIDR list. The default is off with no trusted hops. The middleware accepts only exact `X-Forwarded-Proto: https` from a matching hop on the pinned ingress host, trusts no forwarded host/client-IP headers, and restores proxy state after each request. Wildcards and zero-prefix catch-all networks are rejected. Keep the HTTPS guard enabled.
 
-The integration defaults to disabled. Apply only `2026_12_15_000000_create_website_leads.php` to the independently verified target, then run the additive `WebsiteLeadPermissionSeeder`; do not reseed all permissions during a release. Configure the `KPS_WEBSITE_LEADS_*` values from the environment examples. The secret must be at least 32 characters and must differ by environment.
+The integration defaults to disabled. The customer tabs require the existing CRM migrations and `2026_12_15_000000_create_website_leads.php`. For a target with these already installed, run the following from `backend` after verifying the environment. The dedicated seeder only adds missing grants. Do not reseed all permissions during a release.
+
+```sh
+php artisan migrate --path=database/migrations/2026_12_18_000000_add_website_lead_workflow.php --force
+php artisan db:seed --class=WebsiteLeadPermissionSeeder --force
+```
+
+The migration preserves existing requests, mail payloads and routing. Until it runs, WordPress ingress and delivery continue, request details are readable and the internal workflow is read-only. No new variables are required. Configure the `KPS_WEBSITE_LEADS_*` values from the environment examples for new installations. The secret must be at least 32 characters and must differ by environment.
 
 The fixed organization/source and current employee eligibility are resolved on the server. The signed WordPress `status` and `configure` actions expose only eligible recipients; route changes use `expected_revision` and never reassign previously assigned leads. Requests without an eligible owner are retained in `waiting_assignment` and assigned when a valid route is configured.
 
@@ -111,7 +118,9 @@ For each POST `/api/inbound/wordpress/{status,configure,consultations,receipts,p
 
 Mail requires the existing Gmail API connection for `kimphucsac@gmail.com`, a matching connection fingerprint, and all website/mail feature switches. Non-production delivery is restricted to the server-configured `KPS_WEBSITE_LEADS_TEST_RECIPIENT`, labels all records/messages TEST, and suppresses Cc to other addresses. Production uses the designated employee and Cc `kimphucsac@gmail.com`. A disabled or changed employee/address prevents pending delivery. The existing internal compose outbox and actor permissions are unchanged.
 
-The authenticated `/api/website-leads` endpoints and internal notification links require the dedicated `leads.website.*` permissions. Sales staff see their own records; organization managers can view the organization's records; Spa roles are not granted access by this integration.
+The authenticated `/api/website-leads` endpoints and internal notification links require `leads.website.*`. Sales staff see only assigned requests. OWNER, ADMIN, SALES_MANAGER and EXECUTIVE_ASSISTANT can manage requests across KPS. The assistant's new view and manage grants do not add a WordPress mail recipient. Spa roles receive no website permissions. Lists and counts respect this scope, while CRM links also require the appropriate customer permissions.
+
+Manual assignment changes a single request. A first assignment of a deferred `waiting_assignment` request requires a WordPress-eligible recipient and queues the original email once. Changing ownership is blocked during `queued` or `sending` and after linking a customer. Reassignment after a terminal mail result creates an internal notification only. The default WordPress route and previous delivery receipts remain unchanged. Both completed and declined consultations appear as `COMPLETED` to WordPress v1. Internal details retain the distinction and include the history of manual changes from this release onward.
 
 - Implemented: Laravel foundation, MySQL configuration, public health endpoint, Sanctum session/cookie authentication, login, current-user lookup, logout, CSRF and credentialed CORS.
 - Planned separately: authorization, roles, permissions, profile management, password reset, organization structure, CRM, AI, and external integrations.

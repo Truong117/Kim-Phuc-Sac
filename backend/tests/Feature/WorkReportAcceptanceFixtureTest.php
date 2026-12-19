@@ -40,6 +40,8 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
     private const PENDING_WEBSITE_MIGRATION = '2026_12_15_000000_create_website_leads';
 
+    private const PENDING_WORKFLOW_MIGRATION = '2026_12_18_000000_add_website_lead_workflow';
+
     private WorkReportAcceptanceFixture $fixture;
 
     private WorkReportFixtureManifest $store;
@@ -414,7 +416,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
         DB::table('migrations')->where('migration', $migration)->delete();
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
         $this->assertTrue($preview['schema_ready']);
-        $this->assertSame([$migration, self::PENDING_AMENDMENT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([$migration, self::PENDING_AMENDMENT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
     }
 
     public function test_locked_amendment_migration_can_be_pending_without_changing_fixture_readiness(): void
@@ -423,7 +425,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
         $this->assertTrue($preview['schema_ready']);
-        $this->assertSame([self::PENDING_AMENDMENT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([self::PENDING_AMENDMENT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
     }
 
     public function test_locked_amendment_ledger_refuses_an_incomplete_audit_table(): void
@@ -443,7 +445,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
         $this->assertTrue($preview['schema_ready']);
-        $this->assertSame([$migration, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([$migration, self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
     }
 
     public function test_report_holiday_ledger_refuses_an_incomplete_audit_table(): void
@@ -456,7 +458,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
     private function makeAmendmentMigrationPending(): void
     {
-        foreach ([self::PENDING_WEBSITE_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_AMENDMENT_MIGRATION] as $migration) {
+        foreach ([self::PENDING_WORKFLOW_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_ALERT_MIGRATION, self::PENDING_HOLIDAY_MIGRATION, self::PENDING_AMENDMENT_MIGRATION] as $migration) {
             (require database_path("migrations/$migration.php"))->down();
             DB::table('migrations')->where('migration', $migration)->delete();
         }
@@ -496,7 +498,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
     private function makeAlertMigrationPending(): void
     {
-        foreach ([self::PENDING_WEBSITE_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_ALERT_MIGRATION] as $migration) {
+        foreach ([self::PENDING_WORKFLOW_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_ALERT_MIGRATION] as $migration) {
             (require database_path("migrations/$migration.php"))->down();
             DB::table('migrations')->where('migration', $migration)->delete();
         }
@@ -508,7 +510,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
         $before = $this->allRows();
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
         $this->assertTrue($preview['schema_ready']);
-        $this->assertSame([self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([self::PENDING_ALERT_MIGRATION, self::PENDING_WALLET_MIGRATION, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
         $this->assertSame($before, $this->allRows());
     }
 
@@ -526,7 +528,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
         (require database_path("migrations/$migration.php"))->down();
         DB::table('migrations')->where('migration', $migration)->delete();
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
-        $this->assertSame([$migration, self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([$migration, self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
         DB::table('migrations')->insert(['migration' => $migration, 'batch' => 1]);
         $this->expectExceptionMessage('FIXTURE_AI_WALLET_SCHEMA_DRIFT');
         $this->fixture->dryRun($this->batch, $this->end, $this->store);
@@ -534,9 +536,27 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
     private function makeWebsiteMigrationPending(): void
     {
+        $this->makeWorkflowMigrationPending();
         $migration = self::PENDING_WEBSITE_MIGRATION;
         (require database_path("migrations/$migration.php"))->down();
         DB::table('migrations')->where('migration', $migration)->delete();
+    }
+
+    private function makeWorkflowMigrationPending(): void
+    {
+        $migration = self::PENDING_WORKFLOW_MIGRATION;
+        (require database_path("migrations/$migration.php"))->down();
+        DB::table('migrations')->where('migration', $migration)->delete();
+    }
+
+    public function test_website_workflow_can_be_pending_but_partial_installation_requires_recovery(): void
+    {
+        $this->makeWorkflowMigrationPending();
+        $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
+        $this->assertSame([self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
+        Schema::table('website_leads', fn ($table) => $table->unsignedInteger('revision')->default(0));
+        $this->expectExceptionMessage('FIXTURE_WEBSITE_LEAD_SCHEMA_DRIFT');
+        $this->fixture->dryRun($this->batch, $this->end, $this->store);
     }
 
     public function test_reviewed_website_migration_is_accepted_and_bound_without_fixture_writes(): void
@@ -547,6 +567,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
         $this->assertTrue($preview['schema_ready']);
         $this->assertSame([], $preview['pending_migrations']);
         $this->assertArrayHasKey('database/migrations/'.self::PENDING_WEBSITE_MIGRATION.'.php', $preview['code_hashes']);
+        $this->assertArrayHasKey('database/migrations/'.self::PENDING_WORKFLOW_MIGRATION.'.php', $preview['code_hashes']);
         $this->assertSame($before, $this->allRows());
         $this->assertFileDoesNotExist($this->store->path);
         Http::assertNothingSent();
@@ -559,7 +580,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
         $before = $this->allRows();
         $preview = $this->fixture->dryRun($this->batch, $this->end, $this->store);
         $this->assertTrue($preview['schema_ready']);
-        $this->assertSame([self::PENDING_WEBSITE_MIGRATION], $preview['pending_migrations']);
+        $this->assertSame([self::PENDING_WEBSITE_MIGRATION, self::PENDING_WORKFLOW_MIGRATION], $preview['pending_migrations']);
         $this->assertFalse(Schema::hasTable('website_leads'));
         $this->assertFalse(Schema::hasTable('website_lead_routes'));
         $this->assertSame($before, $this->allRows());
@@ -581,6 +602,7 @@ class WorkReportAcceptanceFixtureTest extends TestCase
 
     public function test_website_tables_without_the_reviewed_ledger_require_recovery(): void
     {
+        $this->makeWorkflowMigrationPending();
         DB::table('migrations')->where('migration', self::PENDING_WEBSITE_MIGRATION)->delete();
         $this->expectExceptionMessage('FIXTURE_PARTIAL_SCHEMA_REQUIRES_RECOVERY');
         $this->fixture->dryRun($this->batch, $this->end, $this->store);

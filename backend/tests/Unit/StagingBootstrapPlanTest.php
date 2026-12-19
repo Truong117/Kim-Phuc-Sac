@@ -12,7 +12,8 @@ class StagingBootstrapPlanTest extends TestCase
     {
         $manifest = StagingBootstrapPlan::migrationManifest(dirname(__DIR__, 2).'/database/migrations');
 
-        $this->assertCount(51, $manifest['ordered']);
+        $this->assertCount(52, $manifest['ordered']);
+        $this->assertSame('2026_12_18_000000_add_website_lead_workflow', $manifest['ordered'][51]);
         $this->assertSame('2026_12_15_000000_create_website_leads', $manifest['ordered'][50]);
         $this->assertSame('2026_12_04_010000_add_ai_wallet_transactions', $manifest['ordered'][49]);
         $this->assertSame('2026_12_04_000000_create_ai_cost_alerts', $manifest['ordered'][48]);
