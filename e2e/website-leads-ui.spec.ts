@@ -11,6 +11,14 @@ async function setup(
     crm?: boolean;
     match?: boolean;
     crmOnly?: boolean;
+    conflict?: boolean;
+    linkedLeads?: {
+      id: number;
+      code: string;
+      status?: string;
+      revision?: number;
+      can_complete?: boolean;
+    }[];
   } = {},
 ) {
   const customer = { id: 31, code: "KH-31", name: "Khách mẫu" };
@@ -21,6 +29,9 @@ async function setup(
   };
   const requests: string[] = [];
   const writes: unknown[] = [];
+  const activities: unknown[] = [];
+  let linkedLeads = options.linkedLeads;
+  const linked = linkedLeads?.some((item) => item.id === 17);
   let lead = {
     id: 17,
     code: "TV-000017",
@@ -31,10 +42,10 @@ async function setup(
     revision: 1,
     crm: options.crm
       ? {
-          customer: null as typeof customer | null,
+          customer: linked ? customer : null,
           matches: options.match ? [{ ...customer, can_link: true }] : [],
           blocked: false,
-          can_create: !options.match,
+          can_create: !linked && !options.match,
         }
       : undefined,
     assignee: {
@@ -122,15 +133,39 @@ async function setup(
         json: {
           data: {
             ...customer,
+            can_consult: true,
             activities: [],
             contacts: [],
             opportunities: [],
-            website_leads: lead.crm?.customer
-              ? [{ id: lead.id, code: lead.code }]
-              : [],
+            website_leads:
+              linkedLeads ??
+              (lead.crm?.customer ? [{ id: lead.id, code: lead.code }] : []),
           },
         },
       });
+    if (
+      path === "/api/crm/customers/31/activities" &&
+      request.method() === "POST"
+    ) {
+      const body = request.postDataJSON();
+      activities.push(body);
+      if (body.complete_website_lead_id) {
+        if (options.conflict) {
+          return route.fulfill({
+            status: 409,
+            json: { message: "LEAD_CHANGED_RELOAD" },
+          });
+        }
+        if (body.complete_website_lead_id === lead.id)
+          lead.status = "COMPLETED";
+        linkedLeads = linkedLeads?.map((item) =>
+          item.id === body.complete_website_lead_id
+            ? { ...item, status: "COMPLETED", can_complete: false }
+            : item,
+        );
+      }
+      return route.fulfill({ status: 201, json: { data: { id: 45 } } });
+    }
     if (path === "/api/website-leads/capabilities")
       return route.fulfill({
         json: {
@@ -215,6 +250,7 @@ async function setup(
     current: () => lead,
     requests,
     writes,
+    activities,
   };
 }
 
@@ -427,6 +463,192 @@ test("sales create once, then save progress and refresh the badge", async ({
     { name: "Khách mẫu", expected_revision: 1 },
     { status: "IN_PROGRESS", note: "", expected_revision: 2 },
   ]);
+});
+
+const openLead = {
+  id: 17,
+  code: "TV-000017",
+  status: "NEW",
+  revision: 1,
+  can_complete: true,
+};
+
+async function consultation(page: Page) {
+  await page.getByRole("button", { name: "Ghi lượt tư vấn" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ghi lượt tư vấn" });
+  await dialog.getByLabel("Nội dung hỗ trợ").fill("Tư vấn sản phẩm");
+  const result = dialog.getByLabel("Kết quả đã thực hiện");
+  await expect(result).toHaveAttribute(
+    "placeholder",
+    "Nhập kết quả tư vấn và bước tiếp theo (nếu có).",
+  );
+  await result.fill("Đã hướng dẫn sử dụng");
+  return {
+    dialog,
+    result,
+    complete: dialog.getByRole("checkbox", {
+      name: /Đồng thời hoàn tất yêu cầu tư vấn/,
+    }),
+    save: dialog.getByRole("button", { name: "Lưu", exact: true }),
+  };
+}
+
+test("Sales can save a consultation and complete the linked request in one write", async ({
+  page,
+}) => {
+  const state = await setup(page, {
+    crm: true,
+    sales: true,
+    linkedLeads: [openLead],
+  });
+  await page.goto("/customers/31");
+  const tab = page.getByRole("link", { name: /Yêu cầu tư vấn/ });
+  await expect(tab).toContainText("1");
+  const { dialog, complete, save } = await consultation(page);
+  await expect(complete).not.toBeChecked();
+  await expect(dialog).toContainText(openLead.code);
+  await complete.check();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(tab).not.toContainText("1");
+  await expect(
+    page.getByRole("status").filter({ hasText: openLead.code }),
+  ).toBeVisible();
+  const reopened = await consultation(page);
+  await expect(reopened.complete).toHaveCount(0);
+  expect(state.activities).toEqual([
+    expect.objectContaining({
+      kind: "CONSULTATION",
+      complete_website_lead_id: 17,
+      expected_lead_revision: 1,
+    }),
+  ]);
+  expect(state.writes).toEqual([]);
+});
+
+test("Sales choose a specific open request when several are linked", async ({
+  page,
+}) => {
+  const state = await setup(page, {
+    crm: true,
+    sales: true,
+    linkedLeads: [
+      openLead,
+      {
+        ...openLead,
+        id: 18,
+        code: "TV-000018",
+        status: "IN_PROGRESS",
+        revision: 4,
+      },
+      { ...openLead, id: 19, code: "TV-000019", can_complete: false },
+    ],
+  });
+  await page.goto("/customers/31");
+  const { dialog, complete, save } = await consultation(page);
+  await complete.check();
+  const choice = dialog.getByLabel("Yêu cầu cần hoàn tất");
+  await expect(choice).toHaveValue("");
+  await save.click();
+  await expect(dialog).toBeVisible();
+  expect(state.activities).toHaveLength(0);
+  await expect(choice.getByRole("option", { name: /TV-000019/ })).toHaveCount(
+    0,
+  );
+  await choice.selectOption("18");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(state.activities).toEqual([
+    expect.objectContaining({
+      complete_website_lead_id: 18,
+      expected_lead_revision: 4,
+    }),
+  ]);
+  expect(state.writes).toEqual([]);
+});
+
+test("Closed, read-only and legacy links do not offer completion", async ({
+  page,
+}) => {
+  await setup(page, {
+    crm: true,
+    sales: true,
+    linkedLeads: [
+      { ...openLead, status: "COMPLETED", can_complete: false },
+      {
+        ...openLead,
+        id: 18,
+        code: "TV-000018",
+        status: "NO_INTEREST",
+        can_complete: false,
+      },
+      { ...openLead, id: 19, code: "TV-000019", can_complete: false },
+      { id: 20, code: "TV-000020" },
+    ],
+  });
+  await page.goto("/customers/31");
+  const { complete } = await consultation(page);
+  await expect(complete).toHaveCount(0);
+});
+
+test("A stale request preserves the consultation and can be unchecked to save only CRM", async ({
+  page,
+}) => {
+  const state = await setup(page, {
+    crm: true,
+    sales: true,
+    linkedLeads: [openLead],
+    conflict: true,
+  });
+  await page.goto("/customers/31");
+  const { dialog, result, complete, save } = await consultation(page);
+  await complete.check();
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText(/tải lại/i);
+  await expect(result).toHaveValue("Đã hướng dẫn sử dụng");
+  await complete.uncheck();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(state.activities).toHaveLength(2);
+  expect(state.activities[1]).not.toHaveProperty("complete_website_lead_id");
+  expect(state.activities[1]).not.toHaveProperty("expected_lead_revision");
+  expect(state.writes).toEqual([]);
+});
+
+test("The assistant launcher leaves the linked profile accessible at its scroll position", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1276, height: 670 });
+  await setup(page, {
+    crm: true,
+    sales: true,
+    linkedLeads: [openLead],
+    mailStatus: "accepted",
+  });
+  await page.goto("/website-leads/17");
+  const link = page.getByRole("link", { name: "Xem hồ sơ" });
+  const launcher = page.getByRole("button", { name: "Mở trợ lý KPS" });
+  await expect(link).toBeVisible();
+  await expect(launcher).toBeVisible();
+  const box = await launcher.boundingBox();
+  if (!box) throw Error("Assistant launcher has no bounds");
+  const overlaps = await link.evaluate((element, bubble) => {
+    const before = element.getBoundingClientRect();
+    window.scrollBy({
+      top: before.top + before.height / 2 - bubble.y - bubble.height / 2,
+      behavior: "instant",
+    });
+    const rect = element.getBoundingClientRect();
+    return (
+      rect.right > bubble.x &&
+      rect.left < bubble.x + bubble.width &&
+      rect.bottom > bubble.y &&
+      rect.top < bubble.y + bubble.height
+    );
+  }, box);
+  expect(overlaps).toBe(false);
+  await link.click();
+  await expect(page).toHaveURL(/\/customers\/31$/);
 });
 
 test("CRM-only accounts do not request lead data", async ({ page }) => {

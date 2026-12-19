@@ -1,4 +1,5 @@
 import { apiRequest } from "@/services/apiClient";
+import type { WebsiteLeadStatus } from "@/types/websiteLeads";
 
 export const crmChannels = [
   "FANPAGE",
@@ -51,8 +52,15 @@ export type CrmActivity = {
   due_on: string | null;
   services: { name: string }[];
 };
+export type CrmWebsiteLead = {
+  id: number;
+  code: string;
+  status?: WebsiteLeadStatus;
+  revision?: number;
+  can_complete?: boolean;
+};
 export type CrmCustomerDetail = CrmCustomer & {
-  website_leads?: { id: number; code: string }[];
+  website_leads?: CrmWebsiteLead[];
   can_consult?: boolean;
   can_update: boolean;
   can_assign: boolean;
@@ -74,6 +82,7 @@ export type CrmDraftSelection = {
   expected_revision?: number;
 };
 export type CrmFormValues = {
+  completeLead?: { id: number; code: string; revision: number };
   name: string;
   channel: CrmChannel | "";
   contact: string;
@@ -150,6 +159,10 @@ export const recordCrmActivity = (
   const details =
     kind === "CONSULTATION"
       ? {
+          ...(form.completeLead && {
+            complete_website_lead_id: form.completeLead.id,
+            expected_lead_revision: form.completeLead.revision,
+          }),
           result: form.result.trim(),
           services: form.services
             .split(/\r?\n/)

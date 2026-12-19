@@ -28,7 +28,13 @@ import {
   type CrmOpportunity,
 } from "@/services/crmService";
 
-export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
+export default function CrmCustomers({
+  withLeads,
+  onLeadCompleted,
+}: {
+  withLeads: boolean;
+  onLeadCompleted?: () => void;
+}) {
   const { t } = useTranslation("common", { keyPrefix: "crm" });
   const navigate = useNavigate();
   const routeId = Number(useParams().id) || null;
@@ -37,6 +43,7 @@ export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
   const [mode, setMode] = useState<{
     action: CrmAction;
     opportunity?: CrmOpportunity;
+    customer?: CrmCustomerDetail;
   }>({ action: "new" });
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -152,7 +159,8 @@ export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
   }, [ready, customerId, revision, t]);
 
   const open = (action: CrmAction, opportunity?: CrmOpportunity) => {
-    setMode({ action, opportunity });
+    // Keep the customer and linked request revisions the user saw when opening the form.
+    setMode({ action, opportunity, customer: selectedCustomer ?? undefined });
     setMessage("");
     dialog.openModal();
   };
@@ -166,6 +174,7 @@ export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
   };
 
   const save = async (values: CrmFormValues, requestKey: string) => {
+    const customer = mode.customer;
     if (mode.action === "new") {
       const created = await createCrmCustomer(requestKey, values);
       void navigate("/customers/" + created.id);
@@ -173,16 +182,25 @@ export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
       setQuery("");
       setSearch("");
       setFollowUp(undefined);
-    } else if (detail) {
+    } else {
+      if (!customer || (values.completeLead && !onLeadCompleted)) {
+        throw new ApiServiceError(409, t("leadConflict"));
+      }
       if (mode.action === "assignment")
-        await assignCrmCustomer(detail, requestKey, values);
+        await assignCrmCustomer(customer, requestKey, values);
       else if (mode.action === "stage" && mode.opportunity)
-        await updateCrmOpportunity(detail.id, mode.opportunity, values);
+        await updateCrmOpportunity(customer.id, mode.opportunity, values);
       else if (mode.action !== "stage")
-        await recordCrmActivity(detail.id, mode.action, requestKey, values);
+        await recordCrmActivity(customer.id, mode.action, requestKey, values);
     }
     dialog.closeModal();
     setRevision((value) => value + 1);
+    if (values.completeLead) {
+      setDetail(null);
+      onLeadCompleted?.();
+      setMessage(t("savedWithLead", { code: values.completeLead.code }));
+      return;
+    }
     setMessage(
       t(
         ["assignment", "stage"].includes(mode.action)
@@ -425,6 +443,7 @@ export default function CrmCustomers({ withLeads }: { withLeads: boolean }) {
       {dialog.isOpen && capabilities && (
         <CrmForm
           action={mode.action}
+          leads={onLeadCompleted ? mode.customer?.website_leads : undefined}
           opportunity={mode.opportunity}
           today={capabilities.business_date}
           onClose={dialog.closeModal}

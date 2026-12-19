@@ -115,9 +115,21 @@ final class WebsiteLeadCrm
             return [];
         }
 
-        return $this->access->visible($member->user)->where('organization_id', $member->organization_id)
-            ->where('customer_id', $customerId)->latest('id')->limit(50)->get(['id'])
-            ->map(fn (WebsiteLead $lead) => ['id' => (int) $lead->id, 'code' => $this->leads->code($lead)])->all();
+        $leads = $this->access->visible($member->user)->where('organization_id', $member->organization_id)
+            ->where('customer_id', $customerId)
+            ->orderByRaw('CASE WHEN status IN (?, ?) THEN 0 ELSE 1 END', WebsiteLead::OPEN_STATUSES)
+            ->latest('id')->limit(50)->get(['id', 'revision', 'status']);
+
+        // visible() already limits non-managers to requests assigned to them.
+        $canComplete = $leads->whereIn('status', WebsiteLead::OPEN_STATUSES)->isNotEmpty()
+            && $this->crm->canConsult($member)
+            && ($this->access->allowed($member->user, 'manage') || $this->access->allowed($member->user, 'receive'));
+
+        return $leads->map(fn (WebsiteLead $lead) => [
+            'id' => (int) $lead->id, 'code' => $this->leads->code($lead),
+            'status' => $lead->status, 'revision' => $lead->revision,
+            'can_complete' => $canComplete && in_array($lead->status, WebsiteLead::OPEN_STATUSES, true),
+        ])->all();
     }
 
     private function member(User $user, WebsiteLead $lead): ?OrganizationMembership

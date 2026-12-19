@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\CareServiceCatalog;
 use App\Services\CustomerCare;
 use App\Services\ReportClock;
+use App\Services\WebsiteLeads\WebsiteLeadWorkflow;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -152,9 +153,9 @@ final class CrmCustomers
             'WEBSITE_LEAD', 'Liên kết yêu cầu tư vấn từ website', null);
     }
 
-    public function record(OrganizationMembership $member, int $id, array $input): int
+    public function record(OrganizationMembership $member, int $id, array $input, WebsiteLeadWorkflow $leads): int
     {
-        return DB::transaction(function () use ($member, $id, $input): int {
+        return DB::transaction(function () use ($member, $id, $input, $leads): int {
             $identity = ['customer_id' => $id, ...$input];
             $previous = $this->replay($member, $identity);
             if ($previous) {
@@ -187,7 +188,15 @@ final class CrmCustomers
                 throw ValidationException::withMessages(['services' => 'Mỗi nội dung hỗ trợ chỉ chọn một lần.']);
             }
 
-            return $this->activity($member, $id, $identity, $kind, 'Tư vấn khách hàng', $input['result'], $services);
+            $activityId = $this->activity($member, $id, $identity, $kind, 'Tư vấn khách hàng', $input['result'], $services);
+            if (isset($input['complete_website_lead_id'])) {
+                // Share both the transaction and the replay key with the consultation.
+                $leads->completeForConsultation(
+                    $member->user, $id, (int) $input['complete_website_lead_id'], (int) $input['expected_lead_revision'],
+                );
+            }
+
+            return $activityId;
         }, 3);
     }
 

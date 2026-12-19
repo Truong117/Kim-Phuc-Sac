@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class WebsiteLead extends Model
 {
-    public const STATUSES = ['NEW', 'IN_PROGRESS', 'COMPLETED', 'NO_INTEREST'];
+    public const OPEN_STATUSES = ['NEW', 'IN_PROGRESS'];
+
+    public const STATUSES = [...self::OPEN_STATUSES, 'COMPLETED', 'NO_INTEREST'];
 
     protected $guarded = ['id'];
 
