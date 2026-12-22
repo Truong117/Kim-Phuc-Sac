@@ -914,6 +914,10 @@ class OpenAiGateway
             'model' => $record->model,
             'http_status' => $response->status(),
             'response_status' => $this->safeProviderMetadataValue($response->json('status')),
+            // Keep absent counters distinct from zero. These details do not change budget settlement.
+            'input_tokens' => $this->usageValue($response, 'input_tokens'),
+            'cached_tokens' => $this->usageValue($response, 'input_tokens_details.cached_tokens'),
+            'cache_write_tokens' => $this->usageValue($response, 'input_tokens_details.cache_write_tokens'),
             'reasoning_effort' => $reasoningEffort,
             'reasoning_tokens' => $this->usageValue(
                 $response,

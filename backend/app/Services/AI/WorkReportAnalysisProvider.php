@@ -61,7 +61,17 @@ class WorkReportAnalysisProvider
         $settings = $run->analysis_config;
         WorkReportAnalysisOutput::assertExecutable($settings);
         if ($settings['driver'] === 'fake') {
-            return ['result' => WorkReportEvidence::references(WorkReportAnalysisOutput::fake($input), $input), 'usage_record_id' => null,
+            if ($unit->unit_key === WorkReportModelRouting::MANAGEMENT) {
+                $claims = $input['parts'][0]['attention'] ?? [];
+                $result = ['recommendations' => array_map(fn ($claim) => WorkReportDecision::fake($claim, true), $claims)];
+            } else {
+                $result = WorkReportAnalysisOutput::fake($input);
+                if (isset($settings['management'])) {
+                    $result['recommendations'] = [];
+                }
+            }
+
+            return ['result' => WorkReportEvidence::references($result, $input), 'usage_record_id' => null,
                 'input_tokens' => null, 'output_tokens' => null, 'cost_microusd' => null];
         }
         if ($settings['driver'] !== 'openai') {
@@ -78,16 +88,34 @@ class WorkReportAnalysisProvider
 
     private function request(WorkReportAnalysis $run, WorkReportAnalysisUnit $unit, array $input, bool $interruptedRetry = false): array
     {
-        $settings = $run->analysis_config;
+        $settings = WorkReportModelRouting::forUnit($run->analysis_config, $unit->unit_key);
         WorkReportAnalysisOutput::assertExecutable($settings);
         $tokens = WorkReportExecutionPolicy::outputTokens($settings, str_starts_with($unit->unit_key, 'summary'));
         $gateway = new OpenAiGateway([...WorkReportBudgetPolicy::gateway($settings), 'max_output_tokens' => $tokens,
             'work_report_content_guard' => true,
             ...($interruptedRetry ? ['max_attempts' => 1] : []),
             'max_content_executions' => $interruptedRetry ? 1 : min((int) $settings['unit_attempts'], max(1, (int) config('work_report_ai.unit_attempts', 2)))]);
-        $stage = str_starts_with($unit->unit_key, 'employee:') ? 'employee'
-            : (str_starts_with($unit->unit_key, 'summary:batch:') ? 'summary_batch' : 'summary');
-        $summaryContract = $stage !== 'employee' && WorkReportSummaryContract::enabled($settings);
+        $stage = match (true) {
+            $unit->unit_key === WorkReportModelRouting::MANAGEMENT => 'management',
+            str_starts_with($unit->unit_key, 'employee:') => 'employee',
+            str_starts_with($unit->unit_key, 'summary:batch:') => 'summary_batch',
+            default => 'summary',
+        };
+        if ($stage === 'management') {
+            $schemaName = 'kps_work_report_management_v1';
+            $schema = WorkReportManagementContract::schema();
+            $instructions = WorkReportManagementContract::instructions();
+        } else {
+            $summaryContract = $stage !== 'employee' && WorkReportSummaryContract::enabled($settings);
+            $schemaName = $summaryContract ? 'kps_work_report_summary_v1' : 'kps_work_report_analysis_v3_2';
+            $schema = $summaryContract ? WorkReportSummaryContract::schema() : WorkReportAnalysisOutput::schema();
+            $instructions = WorkReportAnalysisOutput::instructions($settings)
+                .($summaryContract ? "\n".WorkReportSummaryContract::instructions() : '');
+            if (isset($settings['management'])) {
+                $schema['properties']['recommendations']['maxItems'] = 0;
+                $instructions .= "\n".WorkReportManagementContract::dailyInstructions();
+            }
+        }
         // The gateway additionally hashes the exact prepared input, instructions, schema,
         // model and output limit. Unit/run IDs and requester UUIDs must not reset execution.
         $key = WorkReportSnapshot::hash([(string) config('app.env'), $run->scope_hash,
@@ -96,10 +124,7 @@ class WorkReportAnalysisProvider
             organizationId: (int) $run->organization_id,
             requestedByUserId: (int) $run->requested_by_user_id,
             feature: 'work_report_analysis', idempotencyKey: 'work-content-v1:'.$key.($interruptedRetry ? ':interrupted-retry-v1' : ''),
-            instructions: WorkReportAnalysisOutput::instructions($settings)
-                .($summaryContract ? "\n".WorkReportSummaryContract::instructions() : ''), input: $input,
-            schemaName: $summaryContract ? 'kps_work_report_summary_v1' : 'kps_work_report_analysis_v3_2',
-            schema: $summaryContract ? WorkReportSummaryContract::schema() : WorkReportAnalysisOutput::schema(),
+            instructions: $instructions, input: $input, schemaName: $schemaName, schema: $schema,
             maxOutputTokens: $tokens,
         );
 

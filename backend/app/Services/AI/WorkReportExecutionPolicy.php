@@ -18,10 +18,22 @@ final class WorkReportExecutionPolicy
             ?? $settings['gateway']['max_output_tokens']);
     }
 
+    public static function unitsFit(array $settings, int $employees, int $batches = 0): bool
+    {
+        $units = $employees + 1 + (int) isset($settings['management']) + ($batches > 1 ? $batches : 0);
+
+        return $units <= min(200, max(2, (int) $settings['max_units']));
+    }
+
     public static function summaryInputLimit(array $settings): int
     {
-        $overhead = strlen(WorkReportAnalysisOutput::instructions($settings))
-            + strlen(json_encode(WorkReportAnalysisOutput::schema(), JSON_THROW_ON_ERROR)) + 256;
+        $overhead = strlen(WorkReportAnalysisOutput::instructions($settings)) + 256;
+        if (isset($settings['management'])) {
+            $overhead += strlen(WorkReportSummaryContract::instructions()) + strlen(WorkReportManagementContract::dailyInstructions())
+                + strlen(json_encode(WorkReportSummaryContract::schema(), JSON_THROW_ON_ERROR));
+        } else {
+            $overhead += strlen(json_encode(WorkReportAnalysisOutput::schema(), JSON_THROW_ON_ERROR));
+        }
 
         return max(1, min(
             (int) ($settings['summary_input_bytes'] ?? $settings['unit_input_bytes']),

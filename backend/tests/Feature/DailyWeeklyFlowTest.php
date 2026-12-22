@@ -9,8 +9,10 @@ use App\Models\User;
 use App\Services\AI\Daily\DailyDocumentDispatcher;
 use App\Services\AI\Daily\DailyDocumentService;
 use App\Services\AI\Daily\FakeDailyDocumentProvider;
+use App\Services\AI\WorkReportAnalysisOutput;
 use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportAnalysisWorker;
+use App\Services\AI\WorkReportEvidence;
 use App\Services\AI\WorkReportGroupedWork;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
@@ -240,6 +242,56 @@ class DailyWeeklyFlowTest extends TestCase
         $this->assertDatabaseHas('ai_usage_records', ['feature' => 'daily_report_document', 'status' => 'completed']);
         $this->daily($owner, $report);
         Http::assertSentCount(1);
+    }
+
+    public function test_one_verified_luna_document_feeds_both_daily_and_weekly_routing(): void
+    {
+        $owner = $this->owner();
+        $report = $this->report($owner, '2026-11-02', 10);
+        $this->realConfig();
+        config(['work_report_ai.routing_enabled' => true, 'work_report_ai.driver' => 'openai',
+            'work_report_ai.gateway.api_key' => 'test-only-key', 'work_report_ai.max_run_budget_usd' => 5]);
+        Http::fake(['api.openai.com/v1/responses' => function ($request) {
+            $input = json_decode($request['input'][0]['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+            if ($request['model'] === 'gpt-6-luna') {
+                $result = ['work_groups' => WorkReportGroupedWork::fake([$input]), 'observations' => [],
+                    'comments' => [], 'recommendations' => []];
+                $input = ['reports' => [$input]];
+            } elseif ($input['analysis_stage'] === 'management') {
+                $result = ['recommendations' => []];
+            } else {
+                $result = WorkReportAnalysisOutput::fake($input);
+                if ($input['analysis_stage'] === 'employee_review') {
+                    $result['highlights'][] = ['text' => 'Bán hàng', 'evidence' => $input['daily_documents'][0]['work_groups'][0]['evidence']];
+                }
+            }
+            $wire = WorkReportEvidence::references($result, $input);
+
+            return Http::response(['status' => 'completed', 'usage' => ['input_tokens' => 100, 'output_tokens' => 50],
+                'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($wire, JSON_THROW_ON_ERROR)]]]]]);
+        }]);
+        $document = $this->daily($owner, $report);
+        $this->assertSame('completed', $document->status);
+        $service = app(WorkReportAnalysisService::class);
+        foreach ([1, 7] as $days) {
+            $run = $service->request($owner, '2026-11-02', $days, null);
+            for ($i = 0; $i < 3; $i++) {
+                foreach ($run->units()->where('status', 'pending')->get() as $unit) {
+                    app(WorkReportAnalysisWorker::class)->process($unit->id);
+                }
+            }
+            $this->assertSame('completed', $run->fresh()->status);
+            $this->assertSame([], $run->fresh()->result['recommendations']);
+        }
+        $calls = Http::recorded()->pluck(0);
+        $this->assertSame(['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol'],
+            $calls->map(fn ($call) => $call['model'])->all());
+        foreach ([1, 4] as $index) {
+            $input = json_decode($calls[$index]['input'][0]['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame($document->id, $input['daily_documents'][0]['document_id']);
+            $this->assertArrayNotHasKey('work_inventory', $input);
+            $this->assertArrayNotHasKey('reports', $input);
+        }
     }
 
     public function test_day_document_budget_is_checked_before_any_job_or_call(): void

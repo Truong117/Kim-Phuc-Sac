@@ -316,6 +316,45 @@ class AiGatewayTest extends TestCase
             ->once();
     }
 
+    public function test_provider_cache_counters_are_allowlisted_and_do_not_change_metering_or_local_reuse(): void
+    {
+        [$user, $organizationId] = $this->userContext();
+        Log::spy();
+        $cases = [
+            [['cached_tokens' => 64, 'cache_write_tokens' => 32, 'private' => 'secret-detail'], 64, 32],
+            [['cached_tokens' => 0], 0, null],
+            [['cached_tokens' => -1, 'cache_write_tokens' => 'secret-detail'], null, null],
+        ];
+        $sequence = Http::sequence();
+        foreach ($cases as [$details]) {
+            $response = $this->completedResponse(['summary' => 'private-output']);
+            $response['usage']['input_tokens_details'] = $details;
+            $sequence->push($response);
+        }
+        Http::fake(['api.openai.test/v1/responses' => $sequence]);
+        $gateway = app(OpenAiGateway::class);
+
+        foreach ($cases as $index => [, $cached, $written]) {
+            $request = $this->request($organizationId, $user->id, 'cache-counters-'.$index);
+            $result = $gateway->respond($request);
+            $this->assertTrue($gateway->respond($request)->cached);
+            Log::shouldHaveReceived('info')->with('ai_gateway_provider_metadata', Mockery::on(
+                function (array $context) use ($result, $cached, $written): bool {
+                    $serialized = json_encode($context, JSON_THROW_ON_ERROR);
+
+                    return $context['usage_record_id'] === $result->usageRecordId
+                        && $context['input_tokens'] === 120
+                        && $context['cached_tokens'] === $cached
+                        && $context['cache_write_tokens'] === $written
+                        && ! str_contains($serialized, 'secret-detail')
+                        && ! str_contains($serialized, 'private-output');
+                },
+            ))->once();
+        }
+        Http::assertSentCount(count($cases));
+        $this->assertDatabaseHas('ai_budget_periods', ['spent_cost_microusd' => 180 * count($cases)]);
+    }
+
     public function test_json_object_is_rejected_when_the_schema_requires_an_array(): void
     {
         [$user, $organizationId] = $this->userContext();

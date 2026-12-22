@@ -122,6 +122,7 @@ export interface WorkReportAnalysis {
   completed_at: string | null;
   provider: string;
   model: string;
+  management_model?: string;
   is_mock: boolean;
   work_counts: AiWorkCounts;
   progress: { finished: number; total: number };

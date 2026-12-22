@@ -60,7 +60,7 @@ final class WorkReportDailyDocuments
     public static function inputs(array $snapshot, array $settings, ?string $feedback): array
     {
         if (! isset($snapshot['daily_coverage']) || $snapshot['daily_coverage']['missing_report_ids'] !== []) {
-            throw ValidationException::withMessages(['daily_documents' => 'Chưa đủ bản tổng hợp ngày hợp lệ, đã hoàn tất và khớp nguồn. Hãy xử lý các ngày thiếu/lỗi trước khi tạo báo cáo tuần.']);
+            throw ValidationException::withMessages(['daily_documents' => 'Chưa đủ bản tổng hợp ngày đã hoàn tất và khớp nguồn. Hãy xử lý các ngày thiếu hoặc lỗi trước khi tổng hợp kỳ này.']);
         }
         $reports = array_column($snapshot['reports'], null, 'report_id');
         $limit = min(24000, max(2000, (int) $settings['unit_input_bytes']));
@@ -82,7 +82,7 @@ final class WorkReportDailyDocuments
                         ...((int) $snapshot['period']['days'] === 7 || WorkReportAnalysisOutput::isFocused($settings) ? ['source_scope' => 'complete'] : [])], $snapshot['reports'],
                 ), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
                 if ($size([$fragment]) > $limit) {
-                    throw ValidationException::withMessages(['daily_documents' => 'Một nhóm công việc ngày vượt kích thước xử lý tuần; cần tổng hợp lại ngày thành các nhóm nhỏ hơn. Không có nội dung bị cắt.']);
+                    throw ValidationException::withMessages(['daily_documents' => 'Một nhóm công việc ngày vượt giới hạn xử lý. Hãy tổng hợp lại ngày đó thành các nhóm nhỏ hơn. Không có nội dung bị cắt.']);
                 }
                 $last = count($chunks[$id] ?? []) - 1;
                 if ($last < 0 || $size([...$chunks[$id][$last]['daily_documents'], $fragment]) > $limit) {
@@ -94,8 +94,8 @@ final class WorkReportDailyDocuments
             }
         }
         $inputs = array_merge([], ...array_values($chunks));
-        if ($inputs === [] || count($inputs) + 1 > min(200, max(2, (int) $settings['max_units']))) {
-            throw ValidationException::withMessages(['daily_documents' => 'Không có đầu việc để phân tích hoặc vượt số phần xử lý tuần.']);
+        if ($inputs === [] || ! WorkReportExecutionPolicy::unitsFit($settings, count($inputs))) {
+            throw ValidationException::withMessages(['daily_documents' => 'Không có đầu việc để phân tích hoặc kỳ này vượt số phần xử lý cho phép.']);
         }
 
         return $inputs;
