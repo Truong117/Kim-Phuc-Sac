@@ -422,7 +422,14 @@ function PeriodWorkReportInsights() {
                     </Link>
                   )}
                   <p>
-                    {t(run.is_mock ? "mock" : "live")} · {run.model} ·{" "}
+                    {t(run.is_mock ? "mock" : "live")} ·{" "}
+                    {run.management_model && run.management_model !== run.model
+                      ? t("reportModels", {
+                          summary: run.model,
+                          management: run.management_model,
+                        })
+                      : run.model}{" "}
+                    ·{" "}
                     {t("cost", {
                       cost:
                         run.usage.cost_microusd === null

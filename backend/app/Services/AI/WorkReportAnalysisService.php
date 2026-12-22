@@ -16,9 +16,9 @@ class WorkReportAnalysisService
 {
     public function __construct(private readonly WorkReportSnapshot $sources) {}
 
-    public function settings(): array
+    public function settings(int $days = 1): array
     {
-        $settings = config('work_report_ai');
+        $settings = WorkReportModelRouting::resolve(config('work_report_ai'), $days);
         unset($settings['gateway']['api_key'], $settings['enabled'], $settings['queue_connection']);
         $settings['unit_attempts'] = min(3, max(1, (int) $settings['unit_attempts']));
         foreach (['employee_output_tokens', 'summary_output_tokens'] as $key) {
@@ -75,7 +75,8 @@ class WorkReportAnalysisService
         if ($snapshot['reports'] === []) {
             throw ValidationException::withMessages(['end_date' => 'Không có báo cáo đã khóa trong kỳ và phạm vi đã chọn. Bản nháp không được đưa vào AI.']);
         }
-        $settings = $this->settings();
+        $settings = $this->settings($days);
+        WorkReportModelRouting::validateNewRun($settings);
         $inputs = $this->inputsFor($snapshot, $settings);
         $key = WorkReportSnapshot::hash([$snapshot['scope'], $snapshot['period'], $department, $capture['source_hash'], WorkReportBudgetPolicy::contentSettings($settings)]);
         $run = DB::transaction(function () use ($viewer, $snapshot, $capture, $settings, $inputs, $key, $department, $end, $days): WorkReportAnalysis {
@@ -268,7 +269,7 @@ class WorkReportAnalysisService
         $summary = str_starts_with($unit->unit_key, 'summary');
 
         return $unit->error_code !== 'AI_INCOMPLETE'
-            || WorkReportExecutionPolicy::outputTokens($this->settings(), $summary)
+            || WorkReportExecutionPolicy::outputTokens($this->settings((int) $run->days), $summary)
                 <= WorkReportExecutionPolicy::outputTokens($run->analysis_config, $summary);
     }
 
@@ -282,13 +283,14 @@ class WorkReportAnalysisService
 
     public function canReuseEmployees(WorkReportAnalysis $run): bool
     {
-        $settings = $this->settings();
+        $settings = $this->settings((int) $run->days);
         $units = $run->units->filter(fn ($u) => str_starts_with($u->unit_key, 'employee:'));
 
         return in_array($run->status, ['completed', 'partial'], true)
             && WorkReportAnalysisOutput::canExecute($run->analysis_config)
             && ($run->analysis_config['prompt_version'] ?? null) === $settings['prompt_version']
             && ($run->analysis_config['instructions_hash'] ?? null) === $settings['instructions_hash']
+            && ($run->analysis_config['daily_instructions_hash'] ?? null) === ($settings['daily_instructions_hash'] ?? null)
             && $run->analysis_config['driver'] === $settings['driver']
             && ($settings['driver'] === 'fake' || $run->analysis_config['gateway']['model'] === $settings['gateway']['model'])
             && $units->isNotEmpty() && $units->every(fn ($u) => $u->status === 'completed');
@@ -334,7 +336,7 @@ class WorkReportAnalysisService
                 $inputs[] = ['employee_id' => (int) $id, 'period' => $snapshot['period'], 'reports' => $reports, 'review_feedback' => $feedback, ...($contexts[$id] ?? [])];
             }
         }
-        if ($inputs === [] || count($inputs) + 1 > min(200, max(2, (int) $settings['max_units']))) {
+        if ($inputs === [] || ! WorkReportExecutionPolicy::unitsFit($settings, count($inputs))) {
             $this->limitError();
         }
 
@@ -465,7 +467,7 @@ class WorkReportAnalysisService
             'department_id' => $run->department_id, 'scope' => $snapshot['scope'], 'source_hash' => $run->source_hash,
             'source_changed' => $currentHash === null ? null : $run->source_hash !== $currentHash,
             'config_changed' => WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($run->analysis_config))
-                !== WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($this->settings())),
+                !== WorkReportSnapshot::hash(WorkReportBudgetPolicy::contentSettings($this->settings((int) $run->days))),
             'requires_new_run' => ! WorkReportAnalysisOutput::canExecute($run->analysis_config),
             'captured_at' => $run->captured_at->toIso8601String(), 'completed_at' => $run->completed_at?->toIso8601String(),
             'requested_by_user_id' => $run->requested_by_user_id,
@@ -484,6 +486,8 @@ class WorkReportAnalysisService
                 && (isset($u->input['_reused_from_unit_id']) || isset($u->input['_reused_from_usage_record_id'])))->count(),
             'provider' => $run->analysis_config['driver'], 'is_mock' => $run->analysis_config['driver'] === 'fake',
             'model' => $run->analysis_config['driver'] === 'fake' ? 'deterministic-v2' : $run->analysis_config['gateway']['model'],
+            'management_model' => $run->analysis_config['driver'] === 'fake' ? 'deterministic-v2'
+                : ($run->analysis_config['management']['model'] ?? $run->analysis_config['gateway']['model']),
             'prompt_version' => $run->analysis_config['prompt_version'], 'schema_version' => $run->analysis_config['schema_version'],
             'work_counts' => $snapshot['work_counts'], 'progress' => ['finished' => $terminal->count(), 'total' => $units->count()],
             'result' => $result, 'employees' => $includeContent ? $employees : [], ...$weeklyFields,
@@ -546,7 +550,7 @@ class WorkReportAnalysisService
             $run->units()->whereIn('id', $retryable->pluck('id'))->where('status', 'failed')
                 ->update(['status' => 'pending', 'error_code' => null, 'lease_token' => null, 'leased_until' => null]);
             // An earlier summary must be regenerated when missing employee parts are retried.
-            if ($run->units()->where('status', 'pending')->where('unit_key', '!=', 'summary')->exists()) {
+            if ($run->units()->where('status', 'pending')->whereNotIn('unit_key', ['summary', WorkReportModelRouting::MANAGEMENT])->exists()) {
                 $summary = $run->units()->where('unit_key', 'summary')->firstOrFail();
                 $summary->update(['status' => 'waiting', 'result' => null,
                     'input' => $employees->isNotEmpty() ? [] : $summary->input]);

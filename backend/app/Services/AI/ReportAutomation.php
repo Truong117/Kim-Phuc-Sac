@@ -145,7 +145,7 @@ class ReportAutomation
 
             return;
         }
-        $settingsHash = WorkReportSnapshot::hash($this->analyses->settings());
+        $settingsHash = WorkReportSnapshot::hash($this->analyses->settings($days));
         // A successful manual recovery/revision can satisfy this cycle, too.
         $run = WorkReportAnalysis::query()->where('organization_id', $cycle->organization_id)
             ->where('scope_hash', WorkReportSnapshot::hash($capture['snapshot']['scope']))

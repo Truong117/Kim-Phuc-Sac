@@ -47,7 +47,8 @@ class WorkReportRegenerationService
             if (! config('work_report_ai.enabled') || ! in_array($source->status, ['completed', 'partial'], true)) {
                 throw ValidationException::withMessages(['analysis' => 'Chỉ tạo bản mới khi tính năng đang bật và bản nguồn đã hoàn tất hoặc hoàn tất một phần.']);
             }
-            $settings = $this->analyses->settings();
+            $settings = $this->analyses->settings((int) $source->days);
+            WorkReportModelRouting::validateNewRun($settings);
             $feedback = $feedback === null || trim($feedback) === '' ? null : $this->sources->redactFeedback($viewer, trim($feedback), $source->snapshot);
             $reusedUnits = [];
             if ($summaryOnly) {

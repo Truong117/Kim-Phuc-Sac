@@ -45,7 +45,12 @@ class WorkReportAnalysisWorker
             $input = $unit->input;
             $weekly = (int) $run->days === 7;
             $focused = WorkReportAnalysisOutput::isFocused($run->analysis_config);
-            if ($unit->unit_key === 'summary') {
+            $management = $unit->unit_key === WorkReportModelRouting::MANAGEMENT;
+            if ($management) {
+                // Only the supplied, verified summary quotes may be used for recommendations.
+                $allowed = $run->snapshot['reports'];
+                unset($input['_reused_from_usage_record_id']);
+            } elseif ($unit->unit_key === 'summary') {
                 $parts = $run->units()->where('unit_key', 'like', 'employee:%')->where('status', 'completed')->get();
                 if ($parts->isEmpty()) {
                     throw new AiGatewayException('AI_NO_VALID_PARTS', 'No valid employee parts.');
@@ -109,7 +114,7 @@ class WorkReportAnalysisWorker
                 if ($unit->attempts > $run->analysis_config['unit_attempts']) {
                     throw new AiGatewayException('AI_ATTEMPTS_EXHAUSTED', 'Content attempts have been exhausted.', noExecution: true);
                 }
-                $runReservation = $this->reserveBudget($run, $summaryUnit);
+                $runReservation = $this->reserveBudget($run, $unit->unit_key, $summaryUnit);
                 WorkReportAnalysis::query()->whereKey($run->id)->whereIn('status', ['pending', 'running'])->update(['status' => 'running']);
                 $stage = 'provider';
                 $response = $this->provider->analyze($run, $unit, $input);
@@ -119,6 +124,15 @@ class WorkReportAnalysisWorker
                 }
             }
             $stage = 'bind_evidence';
+            if ($management) {
+                if (array_keys($response['result']) !== ['recommendations']) {
+                    throw new WorkReportOutputException('unexpected_or_missing_fields', 'management');
+                }
+                // Reuse the normal claim, decision, length and evidence checks.
+                $response['result'] += array_fill_keys(['work_groups', 'quantity_observations', ...WorkReportAnalysisOutput::SECTIONS], []);
+            } elseif (isset($run->analysis_config['management']) && ($response['result']['recommendations'] ?? []) !== []) {
+                throw new WorkReportOutputException('recommendations_reserved_for_management', 'recommendations');
+            }
             $response['result'] = WorkReportEvidence::bind($response['result'], $allowed, $input);
             $stage = 'validate_output';
             WorkReportAnalysisOutput::validate($response['result'], $allowed, true, conciseWeekly: WorkReportAnalysisOutput::conciseDecisions($run->analysis_config, (int) $run->days));
@@ -209,9 +223,9 @@ class WorkReportAnalysisWorker
         });
     }
 
-    private function reserveBudget(WorkReportAnalysis $run, bool $summary): int
+    private function reserveBudget(WorkReportAnalysis $run, string $unitKey, bool $summary): int
     {
-        $config = $run->analysis_config;
+        $config = WorkReportModelRouting::forUnit($run->analysis_config, $unitKey);
         if ($config['driver'] === 'fake') {
             return 0;
         }
@@ -325,8 +339,7 @@ class WorkReportAnalysisWorker
                             max(1, (int) $run->analysis_config['summary_parts_per_batch']),
                             WorkReportSalesContext::fields($run->snapshot, $run->analysis_config),
                         );
-                        $plannedUnits = $leaves->count() + 1 + (count($plans) > 1 ? count($plans) : 0);
-                        if ($plannedUnits > (int) $run->analysis_config['max_units']) {
+                        if (! WorkReportExecutionPolicy::unitsFit($run->analysis_config, $leaves->count(), count($plans))) {
                             throw new AiGatewayException('AI_REDUCE_SCOPE', 'Too many summary batches.');
                         }
                         if (count($plans) > 1) {
@@ -382,10 +395,33 @@ class WorkReportAnalysisWorker
                 return;
             }
             $units = $this->analyses->activeUnits($run, $units);
+            $result = $summary->status === 'completed' ? $summary->result : null;
+            if (isset($run->analysis_config['management']) && $result !== null
+                && ! ($summary->input['_employee_recovery_pending'] ?? false)
+                && ! $units->contains(fn ($u) => $u->unit_key !== WorkReportModelRouting::MANAGEMENT && $u->status !== 'completed')) {
+                // Allocate once under the run lock. A failed decision may be retried
+                // independently of the already validated and billed daily summary.
+                $management = $units->firstWhere('unit_key', WorkReportModelRouting::MANAGEMENT);
+                if ($management === null) {
+                    $management = $run->units()->create([
+                        'unit_key' => WorkReportModelRouting::MANAGEMENT,
+                        'input' => WorkReportManagementContract::input($result, $summary->input),
+                    ]);
+                    DB::afterCommit(fn () => $this->analyses->dispatchUnit((int) $management->id));
+
+                    return;
+                }
+                if (in_array($management->status, ['pending', 'running'], true)) {
+                    return;
+                }
+                if ($management->status === 'completed') {
+                    $result['recommendations'] = $management->result['recommendations'];
+                }
+            }
             $completed = $units->where('status', 'completed')->count();
             $run->update([
                 'status' => $completed === $units->count() && ! ($summary->input['_employee_recovery_pending'] ?? false) ? 'completed' : ($completed > 0 ? 'partial' : 'failed'),
-                'result' => $summary->status === 'completed' ? $summary->result : null,
+                'result' => $result,
                 'completed_at' => now(),
             ]);
         });
