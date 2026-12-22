@@ -42,7 +42,8 @@ final class WorkReportAnalysisOutput
             && is_string($settings['schema_hash'] ?? null)
             && hash_equals(hash('sha256', self::instructions($settings)), $settings['instructions_hash'])
             && hash_equals(WorkReportSnapshot::hash(self::schema()), $settings['schema_hash'])
-            && WorkReportSummaryContract::supported($settings);
+            && WorkReportSummaryContract::supported($settings)
+            && WorkReportManagementContract::supported($settings);
     }
 
     public static function assertExecutable(array $settings): void

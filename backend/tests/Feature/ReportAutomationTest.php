@@ -284,6 +284,28 @@ class ReportAutomationTest extends TestCase
         $this->assertStringNotContainsString($message->payload['text'], DB::table('report_automation_cycles')->value('mail_content'));
     }
 
+    public function test_automation_uses_each_periods_frozen_route_and_does_not_duplicate_work_on_rescan(): void
+    {
+        config(['report_automation.start_date' => '2026-11-07', 'report_automation.mail_enabled' => false,
+            'work_report_ai.routing_enabled' => true]);
+        $this->at('2026-11-08 10:30:00');
+        $this->report('2026-11-07');
+        $this->tick();
+        $this->due();
+        $this->tick();
+        $this->assertDatabaseCount('work_report_analyses', 2);
+        $day = WorkReportAnalysis::where('days', 1)->sole();
+        $week = WorkReportAnalysis::where('days', 7)->sole();
+        $this->assertSame('gpt-6.1-terra', $day->analysis_config['gateway']['model']);
+        $this->assertSame('gpt-6.2-sol', $day->analysis_config['management']['model']);
+        $this->assertSame('gpt-6.2-sol', $week->analysis_config['gateway']['model']);
+        $this->assertArrayNotHasKey('management', $week->analysis_config);
+        $this->assertSame('completed', $day->status);
+        $this->assertSame('completed', $week->status);
+        $this->assertDatabaseCount('mail_messages', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_sunday_wake_catches_saturday_and_weekly_with_separate_mails_and_no_sunday_cycle(): void
     {
         config(['report_automation.start_date' => '2026-11-07']);

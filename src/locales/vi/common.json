@@ -2511,6 +2511,7 @@
     "latestAttempt": "Lần phân tích #{id} — {status}",
     "revisionInfo": "Phiên bản {number} · Yêu cầu bởi {name} · {time}",
     "parentVersion": "Mở bản nguồn #{id}",
+    "reportModels": "Tổng hợp bằng {summary} · Đề xuất quản lý bằng {management}",
     "regenerate": {
       "button": "Tạo bản phân tích mới",
       "summaryButton": "Tạo lại riêng tổng hợp",
