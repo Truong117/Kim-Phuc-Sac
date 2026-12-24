@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthorization } from "@/hooks/useAuthorization";
@@ -67,7 +67,8 @@ export function useChristmasCampaign() {
   );
   const active = !!session && status !== "expired";
 
-  useEffect(() => {
+  // Subscribe before the first visible frame so an early keypress isn't lost.
+  useLayoutEffect(() => {
     // Deep links to a report, the mail editor, etc. must stay interactive.
     if (!atHome || !session || session.status() !== "new") return;
     let cancelled = false;
