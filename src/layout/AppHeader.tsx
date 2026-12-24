@@ -12,7 +12,13 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-const AppHeader = ({ workspace = "internal" }: { workspace?: WorkspaceId }) => {
+const AppHeader = ({
+  workspace = "internal",
+  gift,
+}: {
+  workspace?: WorkspaceId;
+  gift?: React.ReactNode;
+}) => {
   const { t } = useTranslation("common", { keyPrefix: "header" });
   const { t: tRoot } = useTranslation();
   const { workspaces } = useAuthorization();
@@ -101,10 +107,17 @@ const AppHeader = ({ workspace = "internal" }: { workspace?: WorkspaceId }) => {
             {/* Cross Icon */}
           </button>
 
-          <Link to={workspaceHome} className="min-w-0 xl:hidden">
+          <Link
+            to={workspaceHome}
+            className={cn(
+              "min-w-0 xl:hidden",
+              gift && "max-[410px]:[&_span]:hidden",
+            )}
+          >
             <BrandMark subtitle={tRoot(`workspace.${workspace}`)} />
           </Link>
 
+          {gift && <div className="shrink-0 xl:hidden">{gift}</div>}
           <button
             onClick={toggleApplicationMenu}
             aria-label={t("accountMenu")}
@@ -172,6 +185,7 @@ const AppHeader = ({ workspace = "internal" }: { workspace?: WorkspaceId }) => {
             <ThemeToggleButton />
             {/* <!-- Dark Mode Toggler --> */}
 
+            {gift && <div className="hidden shrink-0 xl:block">{gift}</div>}
             {workspace === "internal" && <NotificationDropdown />}
 
             {/* <!-- Notification Menu Area --> */}

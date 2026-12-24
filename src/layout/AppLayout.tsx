@@ -3,6 +3,9 @@ import NotificationProvider from "@/context/NotificationProvider";
 import { cn } from "@/utils";
 import { Outlet } from "react-router";
 import AppHeader from "./AppHeader";
+import { useChristmasCampaign } from "@/hooks/useChristmasCampaign";
+import ChristmasGiftButton from "@/components/christmas/ChristmasGiftButton";
+import ChristmasGreeting from "@/components/christmas/ChristmasGreeting";
 import KpsChatBubble from "@/components/chat/KpsChatBubble";
 import type { WorkspaceId } from "@/types/workspace";
 import SpaSidebar from "@/features/spa/components/SpaSidebar";
@@ -11,7 +14,7 @@ import Backdrop from "./Backdrop";
 
 type LayoutProps = React.PropsWithChildren<{
   workspace?: WorkspaceId;
-  header?: React.ReactNode;
+  header?: (gift: React.ReactNode) => React.ReactNode;
 }>;
 
 const LayoutContent = ({
@@ -20,11 +23,15 @@ const LayoutContent = ({
   children,
 }: LayoutProps) => {
   const { isExpanded, isHovered, isMobileOpen } = useSidebar();
+  const christmas = useChristmasCampaign();
+  const supported = typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
+  const gift = supported && christmas.active && <ChristmasGiftButton campaign={christmas} />;
 
   return (
     <div
       className={cn(
         "min-h-screen xl:flex",
+        gift && "christmas-season",
         workspace === "spa" && "bg-gray-50 dark:bg-gray-950",
       )}
     >
@@ -39,11 +46,16 @@ const LayoutContent = ({
           isMobileOpen ? "ms-0" : "",
         )}
       >
-        {header ?? <AppHeader workspace={workspace} />}
+        {header ? (
+          header(gift)
+        ) : (
+          <AppHeader workspace={workspace} gift={gift} />
+        )}
         <main className="mx-auto w-full max-w-375 p-4 md:p-6">
           {children ?? <Outlet />}
         </main>
       </div>
+      {supported && christmas.visible && <ChristmasGreeting campaign={christmas} />}
     </div>
   );
 };

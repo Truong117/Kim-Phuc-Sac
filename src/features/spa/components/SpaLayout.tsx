@@ -43,7 +43,7 @@ export default function SpaLayout() {
   return (
     <AppLayout
       workspace="spa"
-      header={<SpaHeader bookingAccess={bookingAccess} />}
+      header={(gift) => <SpaHeader bookingAccess={bookingAccess} gift={gift} />}
     >
       <div className="min-w-0 space-y-6">
         <Outlet key={resetEpoch} context={{ ...session, bookingAccess }} />
