@@ -25,6 +25,8 @@ async function setup(
     userName?: string;
   } = {},
 ) {
+  // Keep the UI clock consistent with the appointment fixtures.
+  await page.clock.setFixedTime(new Date("2026-11-18T10:00:00+07:00"));
   const requests: { path: string; method: string }[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();

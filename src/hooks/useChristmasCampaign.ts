@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { useAuthorization } from "@/hooks/useAuthorization";
 import { useModal } from "@/hooks/useModal";
 import {
   christmasEnd,
@@ -49,6 +51,9 @@ function watchSession(notify: () => void) {
 
 export function useChristmasCampaign() {
   const { currentUser } = useAuth();
+  const { workspaces } = useAuthorization();
+  const { pathname } = useLocation();
+  const atHome = workspaces.some((workspace) => workspace.home === pathname);
   const { isOpen, openModal, closeModal } = useModal();
   const withinDates = useSyncExternalStore(watchDates, isChristmasActive);
   const userId = currentUser?.id;
@@ -63,27 +68,46 @@ export function useChristmasCampaign() {
   const active = !!session && status !== "expired";
 
   useEffect(() => {
-    if (!session || session.status() !== "new") return;
+    // Deep links to a report, the mail editor, etc. must stay interactive.
+    if (!atHome || !session || session.status() !== "new") return;
     let cancelled = false;
     let timer: number;
-    const ready = () => !cancelled && !document.hidden;
+    const ready = () => !cancelled && !document.hidden &&
+      window.location.pathname === pathname;
+    const busy = () =>
+      document.activeElement?.matches("input, textarea, select, [contenteditable=true]") ||
+      !!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
+    // If work has already begun, leave the gift in the header for this login.
+    const interacted = () => {
+      if (!ready()) return;
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (session.status() === "new") session.open();
+    };
     const schedule = () => {
       window.clearTimeout(timer);
       if (!ready() || session.status() !== "new") return;
       timer = window.setTimeout(() => {
+        if (busy()) return interacted();
         void session.claim(ready).then((show) => {
-          if (show && !cancelled && session.status() === "shown") openModal();
+          if (show && ready() && !busy() && session.status() === "shown") openModal();
         });
       }, 900);
     };
     schedule();
+    document.addEventListener("pointerdown", interacted, true);
+    document.addEventListener("keydown", interacted, true);
+    document.addEventListener("beforeinput", interacted, true);
     document.addEventListener("visibilitychange", schedule);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", interacted, true);
+      document.removeEventListener("keydown", interacted, true);
+      document.removeEventListener("beforeinput", interacted, true);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [session, openModal]);
+  }, [session, openModal, atHome, pathname]);
 
   const open = useCallback(() => {
     if (session?.open()) openModal();

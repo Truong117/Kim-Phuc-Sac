@@ -58,7 +58,9 @@ async function setup(
   page: Page,
   mode: DashboardData["mode"] = "organization",
   failOnce = false,
+  businessDate = dates[2],
 ) {
+  await page.clock.setFixedTime(new Date(businessDate + "T10:00:00+07:00"));
   let reads = 0;
   let failing = failOnce;
   const errors: string[] = [];
@@ -124,6 +126,23 @@ async function setup(
     },
   };
 }
+
+test("the Christmas welcome respects interaction and remains available in the header", async ({ page }) => {
+  await setup(page, "organization", false, "2026-12-24");
+  const button = page.getByRole("button", { name: "Mở quà Giáng sinh" });
+  await expect(button).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(1300);
+  const gift = page.getByRole("dialog", { name: "Bạn có quà từ KPS!" });
+  await expect(gift).not.toBeVisible();
+  await button.click();
+  await expect(gift).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(button).toBeVisible();
+  await page.waitForTimeout(1300);
+  await expect(gift).not.toBeVisible();
+});
 
 test("weekly overview filters names and departments, paginates, and preserves report permissions", async ({
   page,
