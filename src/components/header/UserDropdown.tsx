@@ -1,6 +1,6 @@
 import { useAuthorization } from "@/hooks/useAuthorization";
 import { workspaceForPath } from "@/utils/workspace";
-import { ArrowRightIcon } from "@/icons";
+import { ArrowRightIcon, ChristmasTreeIcon } from "@/icons";
 import { useLocation } from "react-router";
 import { useLanguage } from "@/context/LanguageContext";
 import { useClickOutside } from "@/hooks/useClickOutside";
@@ -111,6 +111,10 @@ export default function UserDropdown({
         >
           {currentUser.name}
         </span>
+        <ChristmasTreeIcon
+          aria-hidden="true"
+          className="christmas-tree me-1 hidden size-5"
+        />
         <svg
           className={`stroke-gray-500 transition-transform duration-200 dark:stroke-gray-400 ${
             isOpen ? "rotate-180" : ""

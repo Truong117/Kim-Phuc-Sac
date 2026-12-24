@@ -12,8 +12,10 @@ import type { SpaBookingAccessState } from "../hooks/useSpaPreviewSnapshot";
 
 export default function SpaHeader({
   bookingAccess,
+  gift,
 }: {
   bookingAccess: SpaBookingAccessState;
+  gift?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -101,6 +103,7 @@ export default function SpaHeader({
             </form>
           )}
           <ThemeToggleButton />
+          {gift}
           {canOpenWorkspacePath(workspaces, "/spa/care") && (
             <Link
               to="/spa/care"
