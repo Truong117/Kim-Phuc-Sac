@@ -58,7 +58,10 @@ async function setup(
   page: Page,
   mode: DashboardData["mode"] = "organization",
   failOnce = false,
+  useFixtureDate = true,
 ) {
+  if (useFixtureDate)
+    await page.clock.setFixedTime(new Date(dates[2] + "T10:00:00+07:00"));
   let reads = 0;
   let failing = failOnce;
   const errors: string[] = [];
@@ -124,6 +127,29 @@ async function setup(
     },
   };
 }
+
+test("the Christmas welcome respects interaction and remains available in the header", async ({ page }) => {
+  // Control timers as well as the date so the keypress always precedes the
+  // automatic greeting, even on a heavily loaded browser worker.
+  await page.clock.install({ time: new Date("2026-12-24T09:59:00+07:00") });
+  await page.clock.pauseAt(new Date("2026-12-24T10:00:00+07:00"));
+  await setup(page, "organization", false, false);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "Báo cáo trong tuần" })).toBeVisible();
+  const button = page.getByRole("button", { name: "Mở quà Giáng sinh" });
+  await expect(button).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.clock.fastForward(1500);
+  const gift = page.getByRole("dialog", { name: "Bạn có quà từ KPS!" });
+  await expect(gift).not.toBeVisible();
+  await button.click();
+  await expect(gift).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(button).toBeVisible();
+  await page.clock.fastForward(1500);
+  await expect(gift).not.toBeVisible();
+});
 
 test("weekly overview filters names and departments, paginates, and preserves report permissions", async ({
   page,
