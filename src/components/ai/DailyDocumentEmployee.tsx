@@ -73,6 +73,15 @@ export default function DailyDocumentEmployee({
   const canRetry = document?.units.some((unit) => unit.can_retry) ?? false;
   const retryUnavailable =
     errors.length > 0 && !canRetry && !document?.requires_new_document;
+  const budgetBlocked =
+    errors.length > 0 &&
+    errors.every((unit) => unit.error_code === "AI_BUDGET_EXCEEDED");
+  let errorHint = retryUnavailable ? "retryExhausted" : "partialError";
+  if (document?.can_recover_budget && !row.source_changed) {
+    errorHint = "recoverBudgetHint";
+  } else if (budgetBlocked) {
+    errorHint = "budgetBlockedHint";
+  }
   return (
     <article
       aria-labelledby={headingId}
@@ -152,9 +161,7 @@ export default function DailyDocumentEmployee({
             role="status"
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-error-50 p-3 text-error-700 dark:bg-error-500/10 dark:text-error-400"
           >
-            <p className="min-w-0 flex-1">
-              {t(retryUnavailable ? "retryExhausted" : "partialError")}
-            </p>
+            <p className="min-w-0 flex-1">{t(errorHint)}</p>
             {canRetry && (
               <Button variant="outline" onClick={onRetry} disabled={busy}>
                 {t("retry")}

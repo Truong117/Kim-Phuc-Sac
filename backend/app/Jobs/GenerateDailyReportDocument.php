@@ -22,7 +22,7 @@ class GenerateDailyReportDocument implements ShouldQueue
 
     public int $timeout = 270;
 
-    public function __construct(public readonly int $unitId) {}
+    public function __construct(public readonly int $unitId, public readonly ?float $recoveryCap = null) {}
 
     public function handle(DailyDocumentService $service, DailyDocumentProvider $provider): void
     {
@@ -36,7 +36,18 @@ class GenerateDailyReportDocument implements ShouldQueue
             return;
         }
         try {
-            $service->authorized(User::query()->findOrFail($document->requested_by_user_id), $document->id);
+            $viewer = User::query()->findOrFail($document->requested_by_user_id);
+            $service->authorized($viewer, $document->id);
+            if (isset($this->recoveryCap)) {
+                if (! $service->recoverySourceCurrent($viewer, $document)) {
+                    throw new AiGatewayException('AI_DAILY_SOURCE_CHANGED', 'Daily source changed before recovery.');
+                }
+                // Only this explicitly recovered part uses the operator's new ceiling.
+                // Keep the stored contract immutable and recheck live caps in the provider.
+                $config = $document->analysis_config;
+                $config['gateway']['monthly_budget_usd'] = $this->recoveryCap;
+                $document->analysis_config = $config;
+            }
             $result = DailyReportOutput::validate($provider->analyze($document, $unit), $unit->input);
             DailyReportAiUnit::query()->whereKey($unit->id)->where('status', 'running')->where('lease_token', $token)
                 ->where('leased_until', '>', now())->update(['status' => 'completed', 'result' => app('encrypter')->encrypt(json_encode($result, JSON_THROW_ON_ERROR), false),

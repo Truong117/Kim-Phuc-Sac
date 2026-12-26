@@ -8,6 +8,7 @@ use App\Models\DailyReportAiDocument;
 use App\Models\DailyReportAiUnit;
 use App\Models\User;
 use App\Services\AI\OpenAiGateway;
+use App\Services\AI\WorkReportBudgetPolicy;
 use App\Services\AI\WorkReportSnapshot;
 use App\Services\AuthorizationService;
 use App\Services\ReportClock;
@@ -55,14 +56,24 @@ class DailyDocumentService
             'failed' => (int) ($statuses['partial'] ?? 0) + (int) ($statuses['failed'] ?? 0),
             'not_started' => $reports->total() - $statuses->sum()];
 
+        $headroom = $documents->contains(fn ($doc) => $doc->units->contains('error_code', DailyDocumentBudget::BLOCKED))
+            ? DailyDocumentBudget::headroom() : 0;
+
         return ['enabled' => true, 'company_scope' => $company, 'summary' => $summary, 'date' => $date, 'total' => $reports->total(), 'page' => $reports->currentPage(), 'last_page' => $reports->lastPage(),
-            'reports' => $reports->map(function ($report) use ($documents) {
+            'reports' => $reports->map(function ($report) use ($documents, $headroom) {
                 $snapshot = DailyReportSource::capture($report);
                 $document = $documents->get($report->id);
+                $hash = DailyReportSource::hash($snapshot);
+                $payload = $document ? $this->payload($document) : null;
+                if ($document) {
+                    $cost = DailyDocumentBudget::recoveryCost($document, $hash);
+                    $payload['can_recover_budget'] = ! $payload['requires_new_document'] && $cost > 0
+                        && $cost <= $headroom && ! $this->superseded($document);
+                }
 
                 return ['report_id' => $report->id, 'employee_name' => $report->user?->name ?? '',
-                    'source' => $snapshot, 'document' => $document ? $this->payload($document) : null,
-                    'source_changed' => $document && $document->source_hash !== DailyReportSource::hash($snapshot)];
+                    'source' => $snapshot, 'document' => $payload,
+                    'source_changed' => $document && $document->source_hash !== $hash];
             })->all()];
     }
 
@@ -77,8 +88,7 @@ class DailyDocumentService
             'max_document_budget_usd' => (float) config('daily_report_ai.max_document_budget_usd')];
         $gateway = config('daily_report_ai.gateway');
         unset($gateway['api_key']);
-        $existingCaps = array_filter([(float) config('kps_ai.monthly_budget_usd'), (float) config('work_report_ai.gateway.monthly_budget_usd')], fn ($cap) => $cap > 0);
-        $gateway['monthly_budget_usd'] = $existingCaps === [] ? 0 : min($gateway['monthly_budget_usd'], ...$existingCaps);
+        $gateway['monthly_budget_usd'] = DailyDocumentBudget::monthlyCap();
         $settings['gateway'] = $gateway;
         if (! in_array($settings['driver'], ['fake', 'openai'], true)) {
             throw ValidationException::withMessages(['driver' => 'Driver AI ngày không được hỗ trợ.']);
@@ -103,7 +113,17 @@ class DailyDocumentService
             }
         }
         $sourceHash = DailyReportSource::hash($snapshot);
-        $key = DailyReportSource::hash([$report->organization_id, $reportId, $sourceHash, $settings]);
+        // Existing rows included the monthly cap in their key. Reuse those rows as
+        // well, so a cap change never causes the dispatcher to replay paid work.
+        $content = WorkReportBudgetPolicy::contentSettings($settings);
+        $fingerprint = DailyReportSource::hash($content);
+        $existing = DailyReportAiDocument::query()->where('daily_report_id', $reportId)
+            ->where('source_hash', $sourceHash)->latest('id')->get(['id', 'analysis_config'])
+            ->first(fn ($doc) => DailyReportSource::hash(WorkReportBudgetPolicy::contentSettings($doc->analysis_config)) === $fingerprint);
+        if ($existing) {
+            return $existing;
+        }
+        $key = DailyReportSource::hash([$report->organization_id, $reportId, $sourceHash, $content]);
         $document = DailyReportAiDocument::query()->createOrFirst(['cache_key' => $key], [
             'organization_id' => $report->organization_id, 'daily_report_id' => $reportId,
             'requested_by_user_id' => $viewer->id, 'report_date' => $report->report_date,
@@ -181,27 +201,108 @@ class DailyDocumentService
         return $this->payload($this->authorized($viewer, $id));
     }
 
+    public function recoverBudget(User $viewer, string $date, array $ids): array
+    {
+        $this->enabled();
+        $query = $this->eligible($viewer)->whereDate('report_date', $date)
+            ->whereIn('daily_reports.id', DailyReportAiDocument::query()->select('daily_report_id')->whereIn('id', $ids));
+        $connection = config('daily_report_ai.queue_connection');
+        if (! is_array(config("queue.connections.$connection")) || config("queue.connections.$connection.driver") === 'sync'
+            || count($ids) > min(25, (int) config('daily_report_ai.max_batch_reports'))) {
+            throw ValidationException::withMessages(['queue' => 'Kiểm tra cấu hình hàng đợi và giới hạn số báo cáo trước khi khôi phục.']);
+        }
+        $this->settings();
+
+        return DB::transaction(function () use ($query, $viewer, $ids) {
+            $reports = $query->with('items')->orderBy('daily_reports.id')->lockForUpdate()->get();
+            $headroom = DailyDocumentBudget::headroom();
+            $queued = 0;
+            foreach ($reports as $report) {
+                $document = DailyReportAiDocument::query()->where('daily_report_id', $report->id)
+                    ->latest('id')->lockForUpdate()->first();
+                if (! $document || ! in_array($document->id, $ids, true) || ! $this->current($document)) {
+                    continue;
+                }
+                $document->setRelation('units', $document->units()->lockForUpdate()->get());
+                $cost = DailyDocumentBudget::recoveryCost($document, DailyReportSource::hash(DailyReportSource::capture($report)));
+                if ($cost > 0 && $cost <= $headroom && ! $this->superseded($document)
+                    && $this->queueFailed($viewer, $document, DailyDocumentBudget::monthlyCap())) {
+                    $headroom -= $cost;
+                    $queued++;
+                }
+            }
+
+            return ['queued' => $queued, 'skipped' => count($ids) - $queued];
+        });
+    }
+
     public function retry(User $viewer, int $id): array
     {
         DB::transaction(function () use ($viewer, $id): void {
             $document = $this->authorized($viewer, $id);
             $document = DailyReportAiDocument::query()->lockForUpdate()->findOrFail($document->id);
-            abort_unless($document->analysis_config['driver'] === config('daily_report_ai.driver') && ($document->analysis_config['schema'] ?? null) === DailyReportOutput::VERSION
-                && ($document->analysis_config['instructions_hash'] ?? null) === hash('sha256', DailyDocumentContract::instructions())
-                && ($document->analysis_config['schema_hash'] ?? null) === DailyReportSource::hash(DailyDocumentContract::schema()), 409);
-            $document->update(['requested_by_user_id' => $viewer->id]);
-            foreach ($document->units()->where('status', 'failed')->get() as $unit) {
-                if ($unit->attempts >= $document->analysis_config['max_attempts']) {
-                    continue;
-                }
-                if (DailyReportAiUnit::query()->whereKey($unit->id)->where('status', 'failed')->update(['status' => 'pending', 'error_code' => null]) === 1) {
-                    GenerateDailyReportDocument::dispatch($unit->id)->onConnection(config('daily_report_ai.queue_connection'))->onQueue('ai-daily-reports')->afterCommit();
-                }
-            }
-            self::settle($document);
+            abort_unless($this->current($document), 409);
+            $this->queueFailed($viewer, $document);
         });
 
         return $this->show($viewer, $id);
+    }
+
+    // The ordinary retry cannot opt into a higher cap. Only the dedicated,
+    // explicitly confirmed action can reclaim a pre-reservation rejection.
+    private function queueFailed(User $viewer, DailyReportAiDocument $document, ?float $recoveryCap = null): bool
+    {
+        $limit = (int) $document->analysis_config['max_attempts'];
+        $queued = false;
+        foreach ($document->units->where('status', 'failed') as $unit) {
+            if ($recoveryCap !== null) {
+                if (! DailyDocumentBudget::blocked($unit, $limit)) {
+                    continue;
+                }
+                // Reuse only the last slot denied before the HTTP call. Earlier paid attempts stay counted.
+                $unit->attempts = $unit->attempts - 1;
+            } elseif (in_array($unit->error_code, [DailyDocumentBudget::BLOCKED, 'AI_DAILY_SOURCE_CHANGED'], true) || $unit->attempts >= $limit) {
+                continue;
+            }
+            $unit->update(['status' => 'pending', 'error_code' => null]);
+            GenerateDailyReportDocument::dispatch($unit->id, $recoveryCap)
+                ->onConnection(config('daily_report_ai.queue_connection'))->onQueue('ai-daily-reports')->afterCommit();
+            $queued = true;
+        }
+        if ($queued) {
+            $document->update(['requested_by_user_id' => $viewer->id]);
+            self::settle($document);
+        }
+
+        return $queued;
+    }
+
+    public function recoverySourceCurrent(User $viewer, DailyReportAiDocument $document): bool
+    {
+        $report = $this->eligible($viewer)->with('items')->findOrFail($document->daily_report_id);
+
+        return $document->source_hash === DailyReportSource::hash(DailyReportSource::capture($report))
+            && ! $this->superseded($document);
+    }
+
+    private function superseded(DailyReportAiDocument $document): bool
+    {
+        return DailyReportAiDocument::query()->where('daily_report_id', $document->daily_report_id)
+            ->where('id', '!=', $document->id)
+            ->where(function ($query) use ($document) {
+                $query->where('id', '>', $document->id)->orWhere(fn ($q) => $q->where('source_hash', $document->source_hash)
+                    ->whereIn('status', ['completed', 'running', 'pending']));
+            })->get(['id', 'analysis_config'])->contains(fn ($other) => $other->id > $document->id
+                || (($other->analysis_config['driver'] ?? null) === 'openai'
+                    && ($other->analysis_config['schema'] ?? null) === DailyReportOutput::VERSION));
+    }
+
+    private function current(DailyReportAiDocument $document): bool
+    {
+        return ($document->analysis_config['schema'] ?? null) === DailyReportOutput::VERSION
+            && ($document->analysis_config['driver'] ?? null) === config('daily_report_ai.driver')
+            && ($document->analysis_config['instructions_hash'] ?? null) === hash('sha256', DailyDocumentContract::instructions())
+            && ($document->analysis_config['schema_hash'] ?? null) === DailyReportSource::hash(DailyDocumentContract::schema());
     }
 
     private function payload(DailyReportAiDocument $document): array
@@ -209,10 +310,7 @@ class DailyDocumentService
         // All callers obtained sources through eligible(), including the request cache-hit path.
         $document->loadMissing('units');
         $units = $document->units;
-        $current = ($document->analysis_config['schema'] ?? null) === DailyReportOutput::VERSION
-            && ($document->analysis_config['driver'] ?? null) === config('daily_report_ai.driver')
-            && ($document->analysis_config['instructions_hash'] ?? null) === hash('sha256', DailyDocumentContract::instructions())
-            && ($document->analysis_config['schema_hash'] ?? null) === DailyReportSource::hash(DailyDocumentContract::schema());
+        $current = $this->current($document);
 
         return ['id' => $document->id, 'report_id' => $document->daily_report_id,
             'status' => $document->status, 'requires_new_document' => ! $current, 'source' => $document->snapshot, 'source_hash' => $document->source_hash,
@@ -221,7 +319,8 @@ class DailyDocumentService
             'completed_units' => $units->where('status', 'completed')->count(), 'total_units' => $units->count(),
             'units' => $units->map(fn ($u) => ['id' => $u->id, 'part' => $u->part, 'status' => $u->status,
                 'attempts' => $u->attempts, 'error_code' => $u->error_code,
-                'can_retry' => $current && $u->status === 'failed' && $u->attempts < $document->analysis_config['max_attempts']])->all()];
+                'can_retry' => $current && $u->status === 'failed' && ! in_array($u->error_code, [DailyDocumentBudget::BLOCKED, 'AI_DAILY_SOURCE_CHANGED'], true)
+                    && $u->attempts < $document->analysis_config['max_attempts']])->all()];
     }
 
     public static function settle(DailyReportAiDocument $document): void

@@ -172,6 +172,33 @@ test("partial errors retain explicit retry, while exhausted retries have a visib
   assert.ok(changed.includes("Bản lỗi dùng cấu hình AI cũ"));
   assert.ok(!changed.includes("Đã hết lượt"));
 });
+test("budget rejection never suggests ordinary retry or states that retries are exhausted", () => {
+  for (const eligible of [false, true]) {
+    const html = render(
+      doc({
+        status: "failed",
+        can_recover_budget: eligible,
+        units: [
+          {
+            id: 2,
+            part: 0,
+            status: "failed",
+            error_code: "AI_BUDGET_EXCEEDED",
+            can_retry: false,
+          },
+        ],
+      }),
+    );
+    assert.ok(
+      html.includes(
+        eligible ? "Khôi phục báo cáo bị chặn" : "kiểm tra hạn mức tháng",
+      ),
+    );
+    assert.ok(!html.includes("Đã hết lượt"));
+    assert.ok(!html.includes("Thử lại phần lỗi"));
+  }
+});
+
 test("source link and counts refer to the frozen report instead of changed current content", () => {
   const document = doc({
     source: {

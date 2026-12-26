@@ -5,16 +5,21 @@ import PageMeta from "@/components/common/PageMeta";
 import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import ComponentCard from "@/components/common/ComponentCard";
 import KpsDatePicker from "@/components/common/KpsDatePicker";
+import DailyBudgetRecoveryButton from "@/components/ai/DailyBudgetRecoveryButton";
 import DailyDocumentReader from "@/components/ai/DailyDocumentReader";
 import Button from "@/components/ui/button/Button";
 import Badge from "@/components/ui/badge/Badge";
 import useDailyDocuments from "@/hooks/useDailyDocuments";
 import {
+  recoverDailyDocumentBudget,
   requestDailyDocumentBatch,
   requestDailyDocument,
   retryDailyDocument,
 } from "@/services/dailyDocumentService";
-import type { DailyDocumentBatch } from "@/types/dailyDocument";
+import type {
+  DailyBudgetRecovery,
+  DailyDocumentBatch,
+} from "@/types/dailyDocument";
 import { dateOnlyInTimeZone, isDateOnly } from "@/utils/dateOnly";
 
 interface DailyDocumentsProps {
@@ -103,11 +108,20 @@ function DailyDocumentsView({
   const [selectedReportId, setSelectedReportId] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [batchResult, setBatchResult] = useState<DailyDocumentBatch>();
+  const [recovery, setRecovery] = useState<DailyBudgetRecovery>();
   const [actionError, setActionError] = useState<string>();
   const { data, error } = useDailyDocuments(date, page, revision);
+  const budgetIds = data?.enabled
+    ? data.reports.flatMap(({ document, source_changed }) =>
+        document?.can_recover_budget && !source_changed ? [document.id] : [],
+      )
+    : [];
+
   async function act(request: () => Promise<unknown>) {
     setBusy(true);
     setActionError(undefined);
+    setRecovery(undefined);
+    setBatchResult(undefined);
     try {
       await request();
     } catch (failure) {
@@ -154,7 +168,6 @@ function DailyDocumentsView({
               <Button
                 onClick={() =>
                   void act(async () => {
-                    setBatchResult(undefined);
                     setBatchResult(await requestDailyDocumentBatch(date));
                   })
                 }
@@ -176,6 +189,22 @@ function DailyDocumentsView({
             >
               {t("reload")}
             </Button>
+            {budgetIds.length > 0 && (
+              <DailyBudgetRecoveryButton
+                // If polling changes the selection, require fresh confirmation.
+                key={budgetIds.join(",")}
+                date={date}
+                count={budgetIds.length}
+                busy={busy}
+                onConfirm={() =>
+                  void act(async () => {
+                    setRecovery(
+                      await recoverDailyDocumentBudget(date, budgetIds),
+                    );
+                  })
+                }
+              />
+            )}
           </div>
           {data?.enabled && (
             <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">
@@ -195,6 +224,11 @@ function DailyDocumentsView({
             </div>
           )}
         </ComponentCard>
+        {recovery && (
+          <p role="status" className="text-sm text-gray-700 dark:text-gray-300">
+            {t("recoverBudgetAccepted", { ...recovery })}
+          </p>
+        )}
         {batchResult && (
           <p role="status" className="text-sm text-gray-700 dark:text-gray-300">
             {t("batchAccepted", { ...batchResult })}

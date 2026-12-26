@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\GenerateDailyReportDocument;
+use App\Models\AiBudgetPeriod;
 use App\Models\DailyReport;
 use App\Models\DailyReportAiDocument;
 use App\Models\User;
@@ -208,11 +209,8 @@ class DailyWeeklyFlowTest extends TestCase
             'daily_report_ai.gateway.input_usd_per_million_tokens' => .1, 'daily_report_ai.gateway.output_usd_per_million_tokens' => .5]);
     }
 
-    public function test_luna_uses_structured_outputs_and_sixteen_thousand_tokens_without_exposing_identity_or_urls(): void
+    private function fakeLunaSuccess(): void
     {
-        $owner = $this->owner();
-        $report = $this->report($owner, '2026-11-02', 10);
-        $this->realConfig();
         Http::fake(['api.openai.com/v1/responses' => function ($request) {
             $input = json_decode($request['input'][0]['content'][0]['text'], true);
             $this->assertSame('gpt-6-luna', $request['model']);
@@ -236,12 +234,172 @@ class DailyWeeklyFlowTest extends TestCase
             return Http::response(['status' => 'completed', 'usage' => ['input_tokens' => 100, 'output_tokens' => 100],
                 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => json_encode($result)]]]]]);
         }]);
+    }
+
+    public function test_luna_uses_structured_outputs_and_sixteen_thousand_tokens_without_exposing_identity_or_urls(): void
+    {
+        $owner = $this->owner();
+        $report = $this->report($owner, '2026-11-02', 10);
+        $this->realConfig();
+        $this->fakeLunaSuccess();
         $document = $this->daily($owner, $report);
         $this->assertSame('completed', $document->status);
         $this->assertArrayNotHasKey('api_key', $document->analysis_config['gateway']);
         $this->assertDatabaseHas('ai_usage_records', ['feature' => 'daily_report_document', 'status' => 'completed']);
         $this->daily($owner, $report);
         Http::assertSentCount(1);
+    }
+
+    private function blockedDailyDocument(User $owner, DailyReport $report): DailyReportAiDocument
+    {
+        $this->realConfig();
+        $this->fakeLunaSuccess();
+        config(['work_report_ai.gateway.monthly_budget_usd' => 25, 'kps_ai.monthly_budget_usd' => 0]);
+        AiBudgetPeriod::query()->create(['environment' => 'testing', 'provider' => 'openai',
+            'billing_period' => now('UTC')->format('Y-m'), 'spent_cost_microusd' => 12_000_000, 'reserved_cost_microusd' => 0]);
+        $document = $this->daily($owner, $report);
+        $this->assertSame('failed', $document->status);
+        $this->assertSame('AI_BUDGET_EXCEEDED', $document->units()->sole()->error_code);
+        $this->assertEquals(5, $document->analysis_config['gateway']['monthly_budget_usd']);
+        $this->assertDatabaseCount('ai_usage_records', 0);
+        Http::assertNothingSent();
+        Queue::fake();
+        config(['daily_report_ai.gateway.monthly_budget_usd' => 25]);
+
+        return $document;
+    }
+
+    public function test_raised_daily_cap_requires_explicit_recovery_and_reuses_the_same_source_once(): void
+    {
+        $owner = $this->owner();
+        $report = $this->report($owner, '2026-11-02', 10);
+        $document = $this->blockedDailyDocument($owner, $report);
+        $service = app(DailyDocumentService::class);
+        config(['daily_report_ai.auto_dispatch' => true, 'daily_report_ai.dispatch_user_id' => $owner->id]);
+        $this->assertSame(1, app(DailyDocumentDispatcher::class)->dispatch()['checked']);
+        $this->assertSame($document->id, $service->request($owner, $report->id)['id']);
+        $this->assertSame(1, $service->requestDate($owner, '2026-11-02')['reused']);
+        $this->actingAs($owner)->getJson('/api/ai/daily-documents?date=2026-11-02')
+            ->assertOk()->assertJsonPath('data.reports.0.document.can_recover_budget', true);
+        Queue::assertNothingPushed();
+
+        $payload = ['date' => '2026-11-02', 'document_ids' => [$document->id]];
+        $this->postJson('/api/ai/daily-documents/recover-budget', $payload)
+            ->assertAccepted()->assertJsonPath('data.queued', 1)->assertJsonPath('data.skipped', 0);
+        $this->postJson('/api/ai/daily-documents/recover-budget', $payload)
+            ->assertAccepted()->assertJsonPath('data.queued', 0)->assertJsonPath('data.skipped', 1);
+        $job = Queue::pushed(GenerateDailyReportDocument::class)->sole();
+        $this->assertSame($document->units()->sole()->id, $job->unitId);
+        app()->call([$job, 'handle']);
+        app()->call([$job, 'handle']);
+        $completed = $document->fresh();
+        $this->assertSame('completed', $completed->status);
+        $this->assertSame($document->snapshot, $completed->snapshot);
+        $this->assertSame($document->analysis_config, $completed->analysis_config);
+        $this->assertSame($document->id, $service->request($owner, $report->id)['id']);
+        $this->assertDatabaseCount('daily_report_ai_documents', 1);
+        $this->assertDatabaseCount('ai_usage_records', 1);
+        $this->assertDatabaseHas('ai_budget_periods', ['spent_cost_microusd' => 12_000_060, 'reserved_cost_microusd' => 0]);
+        Queue::assertPushed(GenerateDailyReportDocument::class, 1);
+        Http::assertSentCount(1);
+    }
+
+    public function test_generic_retry_cannot_spend_again_and_a_source_edited_in_the_queue_is_not_sent(): void
+    {
+        $owner = $this->owner();
+        $report = $this->report($owner, '2026-11-02', 10);
+        $document = $this->blockedDailyDocument($owner, $report);
+        $this->actingAs($owner)->postJson('/api/ai/daily-documents/'.$document->id.'/retry')
+            ->assertAccepted()->assertJsonPath('data.units.0.can_retry', false);
+        Queue::assertNothingPushed();
+        $this->postJson('/api/ai/daily-documents/recover-budget',
+            ['date' => '2026-11-02', 'document_ids' => [$document->id]])->assertAccepted()->assertJsonPath('data.queued', 1);
+        $report->items()->first()->update(['result' => 'Nguồn mới']);
+        app()->call([Queue::pushed(GenerateDailyReportDocument::class)->sole(), 'handle']);
+        $this->assertSame('AI_DAILY_SOURCE_CHANGED', $document->units()->sole()->error_code);
+        Http::assertNothingSent();
+    }
+
+    public function test_no_headroom_or_earlier_finished_source_blocks_recovery_and_a_denial_cannot_reset_paid_slots(): void
+    {
+        $owner = $this->owner();
+        $document = $this->blockedDailyDocument($owner, $this->report($owner, '2026-11-02', 10));
+        $unit = $document->units()->sole();
+        $unit->update(['attempts' => 2]);
+        $payload = ['date' => '2026-11-02', 'document_ids' => [$document->id]];
+        config(['kps_ai.monthly_budget_usd' => 12]);
+        $this->actingAs($owner)->postJson('/api/ai/daily-documents/recover-budget', $payload)
+            ->assertAccepted()->assertJsonPath('data.queued', 0);
+        $this->assertSame(2, $unit->fresh()->attempts);
+        Queue::assertNothingPushed();
+        config(['kps_ai.monthly_budget_usd' => 20]);
+        $this->postJson('/api/ai/daily-documents/recover-budget', $payload)->assertAccepted()->assertJsonPath('data.queued', 1);
+        $this->assertSame(1, $unit->fresh()->attempts);
+        app()->call([Queue::pushed(GenerateDailyReportDocument::class)->sole(), 'handle']);
+        $this->assertSame(2, $unit->fresh()->attempts);
+        Http::assertSentCount(1);
+
+        $duplicate = $document->replicate();
+        $duplicate->cache_key = hash('sha256', 'another-revision');
+        $duplicate->save();
+        $duplicate->units()->save($unit->replicate());
+        $this->getJson('/api/ai/daily-documents?date=2026-11-02')->assertOk()
+            ->assertJsonPath('data.reports.0.document.can_recover_budget', false);
+        $this->postJson('/api/ai/daily-documents/recover-budget', ['date' => '2026-11-02', 'document_ids' => [$duplicate->id]])
+            ->assertAccepted()->assertJsonPath('data.queued', 0);
+        Queue::assertPushed(GenerateDailyReportDocument::class, 1);
+    }
+
+    public function test_five_days_of_budget_denials_can_be_recovered_once_per_source(): void
+    {
+        CarbonImmutable::setTestNow('2026-12-26 03:00:00 UTC');
+        $this->realConfig();
+        $this->fakeLunaSuccess();
+        config(['work_report_ai.gateway.monthly_budget_usd' => 25]);
+        AiBudgetPeriod::query()->create(['environment' => 'testing', 'provider' => 'openai',
+            'billing_period' => now('UTC')->format('Y-m'), 'spent_cost_microusd' => 12_000_000, 'reserved_cost_microusd' => 0]);
+        $members = collect(range(1, 8))->map(fn () => $this->owner());
+        $owner = $members->first();
+        $service = app(DailyDocumentService::class);
+        $days = [];
+        foreach ([21 => 5, 22 => 8, 23 => 6, 24 => 4, 25 => 3] as $day => $count) {
+            $date = '2026-12-'.$day;
+            foreach ($members->take($count) as $member) {
+                $days[$date][] = $this->daily($owner, $this->report($member, $date, 10))->id;
+            }
+        }
+        Http::assertNothingSent();
+        Queue::fake();
+        config(['daily_report_ai.gateway.monthly_budget_usd' => 25]);
+        foreach ($days as $date => $ids) {
+            $this->assertSame(count($ids), $service->recoverBudget($owner, $date, $ids)['queued']);
+            $this->assertSame(0, $service->recoverBudget($owner, $date, $ids)['queued']);
+        }
+        Queue::assertPushed(GenerateDailyReportDocument::class, 26);
+        foreach (Queue::pushed(GenerateDailyReportDocument::class) as $job) {
+            app()->call([$job, 'handle']);
+        }
+        foreach ($days as $date => $ids) {
+            $this->assertSame(count($ids), $service->listing($owner, $date, 1)['summary']['completed']);
+            $this->assertSame(0, $service->requestDate($owner, $date)['created']);
+        }
+        $this->assertDatabaseCount('daily_report_ai_documents', 26);
+        Queue::assertPushed(GenerateDailyReportDocument::class, 26);
+        Http::assertSentCount(26);
+    }
+
+    public function test_budget_recovery_honours_a_lower_shared_cap_at_execution(): void
+    {
+        $owner = $this->owner();
+        $document = $this->blockedDailyDocument($owner, $this->report($owner, '2026-11-02', 10));
+        $this->actingAs($owner)->postJson('/api/ai/daily-documents/recover-budget',
+            ['date' => '2026-11-02', 'document_ids' => [$document->id]])->assertAccepted()->assertJsonPath('data.queued', 1);
+        config(['work_report_ai.gateway.monthly_budget_usd' => 12]);
+        app()->call([Queue::pushed(GenerateDailyReportDocument::class)->sole(), 'handle']);
+        $this->assertSame('AI_BUDGET_EXCEEDED', $document->units()->sole()->error_code);
+        $this->assertDatabaseHas('ai_budget_periods', ['spent_cost_microusd' => 12_000_000, 'reserved_cost_microusd' => 0]);
+        $this->assertDatabaseCount('ai_usage_records', 0);
+        Http::assertNothingSent();
     }
 
     public function test_one_verified_luna_document_feeds_both_daily_and_weekly_routing(): void
@@ -321,6 +479,17 @@ class DailyWeeklyFlowTest extends TestCase
         $this->assertSame('failed', $document->status);
         $this->assertSame('AI_INCOMPLETE', $document->units()->first()->error_code);
         $this->assertSame('Bán được 10 sản phẩm', $document->snapshot['items'][0]['result']);
+        $spent = AiBudgetPeriod::query()->sole()->spent_cost_microusd;
+        $this->assertGreaterThan(0, $spent);
+        config(['daily_report_ai.gateway.monthly_budget_usd' => 25, 'work_report_ai.gateway.monthly_budget_usd' => 25]);
+        Queue::fake();
+        $this->actingAs($owner)->postJson('/api/ai/daily-documents/recover-budget',
+            ['date' => '2026-11-02', 'document_ids' => [$document->id]])
+            ->assertAccepted()->assertJsonPath('data.queued', 0)->assertJsonPath('data.skipped', 1);
+        $this->assertSame(1, $document->units()->sole()->attempts);
+        $this->assertSame('AI_INCOMPLETE', $document->units()->sole()->error_code);
+        $this->assertSame($spent, AiBudgetPeriod::query()->sole()->spent_cost_microusd);
+        Queue::assertNothingPushed();
         Http::assertSentCount(1);
     }
 
