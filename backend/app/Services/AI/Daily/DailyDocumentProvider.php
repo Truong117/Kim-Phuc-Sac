@@ -30,8 +30,7 @@ class DailyDocumentProvider
         if ($config['driver'] !== 'openai' || ($config['gateway']['model'] ?? null) !== 'gpt-6-luna') {
             throw new AiGatewayException('AI_NOT_CONFIGURED', 'Unsupported daily provider.');
         }
-        $caps = array_filter([(float) config('kps_ai.monthly_budget_usd'), (float) config('work_report_ai.gateway.monthly_budget_usd')], fn ($cap) => $cap > 0);
-        $monthly = $caps === [] ? 0 : min((float) $config['gateway']['monthly_budget_usd'], (float) config('daily_report_ai.gateway.monthly_budget_usd'), ...$caps);
+        $monthly = min((float) $config['gateway']['monthly_budget_usd'], DailyDocumentBudget::monthlyCap());
         $gateway = new OpenAiGateway([...$config['gateway'], 'monthly_budget_usd' => $monthly, 'api_key' => config('daily_report_ai.gateway.api_key')]);
         $source = $unit->input;
         // Provider sees no user identity, submission metadata, URLs or credentials.

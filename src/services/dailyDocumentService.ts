@@ -1,5 +1,6 @@
 import { apiRequest } from "@/services/apiClient";
 import type {
+  DailyBudgetRecovery,
   DailyDocument,
   DailyDocumentBatch,
   DailyDocumentsPage,
@@ -39,6 +40,21 @@ export async function requestDailyDocumentBatch(date: string) {
     await apiRequest<{ data: DailyDocumentBatch }>(
       "/api/ai/daily-documents/batch",
       { method: "POST", body: JSON.stringify({ date }) },
+    )
+  ).data;
+}
+
+export async function recoverDailyDocumentBudget(
+  date: string,
+  documentIds: number[],
+) {
+  return (
+    await apiRequest<{ data: DailyBudgetRecovery }>(
+      "/api/ai/daily-documents/recover-budget",
+      {
+        method: "POST",
+        body: JSON.stringify({ date, document_ids: documentIds }),
+      },
     )
   ).data;
 }

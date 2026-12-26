@@ -94,12 +94,18 @@ function sampleRow(id: number, name: string): Row {
 
 async function setup(
   page: Page,
-  options: { old?: boolean; failRetry?: boolean } = {},
+  options: { old?: boolean; failRetry?: boolean; budget?: boolean } = {},
 ) {
   const rows = [sampleRow(7, "Nhân viên A"), sampleRow(8, "Nhân viên B")];
   if (options.old) {
     rows[1].document!.requires_new_document = true;
     rows[1].document!.units[0].can_retry = false;
+  }
+  if (options.budget) {
+    const document = rows[1].document!;
+    document.can_recover_budget = true;
+    document.units[0].error_code = "AI_BUDGET_EXCEEDED";
+    document.units[0].can_retry = false;
   }
   const posts: string[] = [];
   const user = {
@@ -122,6 +128,17 @@ async function setup(
       path.startsWith("/api/ai/daily-documents")
     ) {
       posts.push(path);
+      if (path.endsWith("/recover-budget")) {
+        expect(request.postDataJSON()).toEqual({
+          date: "2026-11-02",
+          document_ids: [108],
+        });
+        rows[1].document!.can_recover_budget = false;
+        return route.fulfill({
+          status: 202,
+          json: { data: { queued: 1, skipped: 0 } },
+        });
+      }
       if (path.endsWith("/batch")) {
         expect(request.postDataJSON()).toEqual({ date: "2026-11-02" });
         return route.fulfill({
@@ -322,6 +339,9 @@ test("retry and batch actions preserve the selected employee and target only the
   page,
 }) => {
   const posts = await setup(page);
+  await expect(
+    page.getByRole("button", { name: /Khôi phục báo cáo bị chặn/ }),
+  ).toHaveCount(0);
   await employeeList(page)
     .getByRole("button", { name: /Nhân viên B/ })
     .click();
@@ -345,6 +365,36 @@ test("retry and batch actions preserve the selected employee and target only the
     "/api/ai/daily-documents/108/retry",
     "/api/ai/daily-documents/batch",
   ]);
+});
+
+test("budget recovery requires confirmation and sends only eligible document IDs on this page", async ({
+  page,
+}) => {
+  const posts = await setup(page, { budget: true });
+  const action = page.getByRole("button", {
+    name: "Khôi phục báo cáo bị chặn do hạn mức (1)",
+  });
+  await employeeList(page)
+    .getByRole("button", { name: /Nhân viên B/ })
+    .click();
+  await expect(panel(page, "Nhân viên B")).toContainText(
+    "bị chặn do hạn mức AI",
+  );
+  await action.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Khôi phục báo cáo ngày 02/11/2026",
+  });
+  await expect(dialog).toContainText("1 báo cáo trên trang này");
+  await expect(dialog).toContainText("có thể phát sinh chi phí AI");
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual([]);
+  await action.click();
+  await dialog.getByRole("button", { name: "Xác nhận khôi phục" }).click();
+  await expect(page.getByText(/Đã đưa 1 báo cáo vào hàng đợi/)).toBeVisible();
+  await expect(panel(page, "Nhân viên B")).toBeVisible();
+  await expect(action).toHaveCount(0);
+  expect(posts).toEqual(["/api/ai/daily-documents/recover-budget"]);
 });
 
 test("older failed analysis still requires explicit confirmation before rebuilding", async ({

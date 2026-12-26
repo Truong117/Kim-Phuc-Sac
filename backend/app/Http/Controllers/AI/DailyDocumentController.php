@@ -28,6 +28,17 @@ class DailyDocumentController extends Controller
         return response()->json(['data' => $service->requestDate($request->user(), $input['date'])], 202);
     }
 
+    public function recoverBudget(Request $request, DailyDocumentService $service): JsonResponse
+    {
+        $input = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'document_ids' => ['required', 'array', 'list', 'min:1', 'max:25'],
+            'document_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+
+        return response()->json(['data' => $service->recoverBudget($request->user(), $input['date'], array_map('intval', $input['document_ids']))], 202);
+    }
+
     public function show(int $document, Request $request, DailyDocumentService $service): JsonResponse
     {
         return response()->json(['data' => $service->show($request->user(), $document)]);

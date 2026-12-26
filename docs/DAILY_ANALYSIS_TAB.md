@@ -30,6 +30,15 @@ Phân trang/đổi ngày trong công cụ nguồn dùng `source_date` và `sourc
 
 Không đổi API tạo/retry/regenerate phân tích, prompt/schema, hàng đợi, lịch tự động, mail tự động, ngân sách hay quyền dữ liệu. Không có migration hoặc ENV mới.
 
+## Khôi phục nguồn bị chặn bởi hạn mức tháng
+
+Áp dụng khi chi tiết nguồn ghi `AI_BUDGET_EXCEEDED`. Chi phí chuẩn hóa ngày và phân tích dùng chung sổ chi theo môi trường, nhà cung cấp và tháng UTC. Đối chiếu mức đã chi, dự phòng và các trần tháng trước khi thực hiện. Cập nhật số dư ví trong KPS không làm tăng hạn mức. Khi đổi trần, triển khai bản có cơ chế dùng lại nguồn cũ cho cả web và worker trước khi khôi phục.
+
+1. Trong **Phân tích AI → Ngày**, chọn ngày cần xử lý, mở **Xem và xử lý bản tổng hợp ngày làm nguồn** và kiểm tra ngày nguồn. Danh sách nguồn theo quyền của tài khoản, độc lập với bộ lọc phòng ban của bản phân tích.
+2. Chọn **Khôi phục báo cáo bị chặn do hạn mức**. Kiểm tra ngày và số báo cáo trên trang hiện tại trước khi xác nhận. Có thể phát sinh phí chuẩn hóa và phân tích tự động. Mỗi lần xử lý tối đa 25 báo cáo của một ngày. API giới hạn 4 yêu cầu mỗi phút.
+3. Theo dõi số đã xếp hàng và số bỏ qua. Hệ thống kiểm tra lại quyền, nguồn, phiên bản, chi phí dự phòng và giới hạn hiện hành. Nếu còn nguồn bị chặn, tải lại và kiểm tra chi tiết trước khi xác nhận tiếp. Bản đã hoàn tất và lỗi khác được giữ nguyên. Nút **Thử lại phần lỗi** thông thường không khôi phục lỗi hạn mức.
+4. Khi nguồn đã hoàn tất, bấm **Tải lại** ở phần chọn kỳ và kiểm tra **Theo dõi báo cáo tự động**. Lặp lại theo từng trang và từng ngày. Không cần tạo thêm phiên bản phân tích. Quy tắc chặn mail quá hạn vẫn áp dụng.
+
 ## Kiểm tra
 
 - Kiểm tra điều hướng với link ngày/kỳ, email cũ, ID/ngày không hợp lệ và phiên bản lịch sử.

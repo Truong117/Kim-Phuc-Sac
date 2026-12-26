@@ -7,6 +7,7 @@ use App\Jobs\GenerateDailyReportDocument;
 use App\Models\DailyReport;
 use App\Models\DailyReportAiDocument;
 use App\Models\User;
+use App\Services\AI\Daily\DailyDocumentService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -141,6 +142,55 @@ class DailyDocumentBatchTest extends TestCase
         config(['daily_report_ai.enabled' => false]);
         $this->postJson('/api/ai/daily-documents/batch', ['date' => '2026-11-02'])->assertStatus(409);
         Queue::assertNothingPushed();
+    }
+
+    public function test_budget_recovery_requires_manager_valid_date_and_a_bounded_list_of_distinct_document_ids(): void
+    {
+        $route = '/api/ai/daily-documents/recover-budget';
+        $payload = ['date' => '2026-11-02', 'document_ids' => [1]];
+        $this->postJson($route, $payload)->assertUnauthorized();
+        $this->actingAs($this->member('OFFICE_STAFF'))->postJson($route, $payload)->assertForbidden();
+        $this->actingAs($this->member());
+        foreach ([['date' => 'invalid'], ['document_ids' => []], ['document_ids' => [1, 1]], ['document_ids' => range(1, 26)]] as $change) {
+            $this->postJson($route, [...$payload, ...$change])->assertUnprocessable();
+        }
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_recovery_excludes_out_of_scope_wrong_day_unlocked_and_changed_sources(): void
+    {
+        $owner = $this->member();
+        $org = $owner->organizationMemberships()->firstOrFail()->organization_id;
+        $department = DB::table('departments')->insertGetId(['organization_id' => $org, 'code' => 'RECOVER', 'name' => 'Recovery department', 'is_active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        $viewer = $this->member('ADMIN', $department);
+        $admin = (int) DB::table('roles')->where('code', 'ADMIN')->value('id');
+        DB::table('role_permissions')->where('role_id', $admin)
+            ->whereIn('permission_id', DB::table('permissions')->select('id')->whereIn('code', ['reports.view', 'ai.insights.view']))
+            ->update(['data_scope' => DataScope::DEPARTMENT->value]);
+        $changed = $this->report($viewer);
+        $unlocked = $this->report($this->member('OFFICE_STAFF', $department));
+        config(['daily_report_ai.driver' => 'openai', 'daily_report_ai.gateway.api_key' => 'test-only-key',
+            'daily_report_ai.gateway.monthly_budget_usd' => 5, 'work_report_ai.gateway.monthly_budget_usd' => 25,
+            'daily_report_ai.gateway.input_usd_per_million_tokens' => .1, 'daily_report_ai.gateway.output_usd_per_million_tokens' => .5]);
+        $service = app(DailyDocumentService::class);
+        $ids = [];
+        foreach ([$changed, $unlocked, $this->report($viewer, '2026-11-01'), $this->report($owner)] as $report) {
+            $doc = DailyReportAiDocument::findOrFail($service->request($owner, $report->id)['id']);
+            $doc->units()->update(['status' => 'failed', 'attempts' => 1, 'error_code' => 'AI_BUDGET_EXCEEDED']);
+            DailyDocumentService::settle($doc);
+            $ids[] = $doc->id;
+        }
+        config(['daily_report_ai.gateway.monthly_budget_usd' => 25]);
+        $this->actingAs($viewer)->getJson('/api/ai/daily-documents?date=2026-11-02')
+            ->assertOk()->assertJsonPath('data.total', 2)->assertJsonPath('data.reports.0.document.can_recover_budget', true);
+        $changed->items()->first()->update(['result' => 'Đã thay đổi']);
+        $unlocked->update(['locked_at' => now()->addDay()]);
+        Queue::fake();
+        $this->postJson('/api/ai/daily-documents/recover-budget', ['date' => '2026-11-02', 'document_ids' => $ids])
+            ->assertAccepted()->assertJsonPath('data.queued', 0)->assertJsonPath('data.skipped', 4);
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
     }
 
     public function test_over_limit_and_synchronous_queue_are_rejected_without_partial_work(): void

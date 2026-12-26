@@ -23,6 +23,7 @@ export interface DailyDocument {
   status: "pending" | "running" | "completed" | "partial" | "failed";
   source: DailySource;
   requires_new_document?: boolean;
+  can_recover_budget?: boolean;
   mode: string;
   model: string | null;
   captured_at: string;
@@ -80,4 +81,9 @@ export interface DailyDocumentBatch {
   created: number;
   reused: number;
   failed: number;
+}
+
+export interface DailyBudgetRecovery {
+  queued: number;
+  skipped: number;
 }
