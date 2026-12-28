@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./components/christmas/christmas.css";
+@import "./components/newyear/newyear.css";
 
 @custom-variant dark (&:is(.dark *));
 

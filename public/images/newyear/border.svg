@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 566" preserveAspectRatio="none">
+<defs><linearGradient id="gold" x1="0%" x2="100%" y1="0%" y2="100%"><stop stop-color="#ffdb94"/><stop offset=".5" stop-color="#d29c42"/><stop offset="1" stop-color="#a97221"/></linearGradient>
+<g id="rays" stroke="url(#gold)" stroke-linecap="round" fill="url(#gold)">
+<g transform="rotate(0.00)"><path d="M0 5 Q-1 28 0 42" stroke-width="1.6" fill="none"/><circle cy="48" r="1.6" stroke="none"/></g>
+<g transform="rotate(10.29)"><path d="M0 6 Q-1 28 0 53" stroke-width="1" fill="none"/><circle cy="59" r="0.7" stroke="none"/></g>
+<g transform="rotate(20.57)"><path d="M0 7 Q-1 28 0 44" stroke-width="1" fill="none"/><circle cy="50" r="0.7" stroke="none"/></g>
+<g transform="rotate(30.86)"><path d="M0 8 Q-1 28 0 55" stroke-width="1" fill="none"/><circle cy="61" r="1.6" stroke="none"/></g>
+<g transform="rotate(41.14)"><path d="M0 9 Q-1 28 0 46" stroke-width="1.6" fill="none"/><circle cy="52" r="0.7" stroke="none"/></g>
+<g transform="rotate(51.43)"><path d="M0 10 Q-1 28 0 57" stroke-width="1" fill="none"/><circle cy="63" r="0.7" stroke="none"/></g>
+<g transform="rotate(61.71)"><path d="M0 11 Q-1 28 0 48" stroke-width="1" fill="none"/><circle cy="54" r="1.6" stroke="none"/></g>
+<g transform="rotate(72.00)"><path d="M0 12 Q-1 28 0 59" stroke-width="1" fill="none"/><circle cy="65" r="0.7" stroke="none"/></g>
+<g transform="rotate(82.29)"><path d="M0 5 Q-1 28 0 50" stroke-width="1.6" fill="none"/><circle cy="56" r="0.7" stroke="none"/></g>
+<g transform="rotate(92.57)"><path d="M0 6 Q-1 28 0 61" stroke-width="1" fill="none"/><circle cy="67" r="1.6" stroke="none"/></g>
+<g transform="rotate(102.86)"><path d="M0 7 Q-1 28 0 52" stroke-width="1" fill="none"/><circle cy="58" r="0.7" stroke="none"/></g>
+<g transform="rotate(113.14)"><path d="M0 8 Q-1 28 0 43" stroke-width="1" fill="none"/><circle cy="49" r="0.7" stroke="none"/></g>
+<g transform="rotate(123.43)"><path d="M0 9 Q-1 28 0 54" stroke-width="1.6" fill="none"/><circle cy="60" r="1.6" stroke="none"/></g>
+<g transform="rotate(133.71)"><path d="M0 10 Q-1 28 0 45" stroke-width="1" fill="none"/><circle cy="51" r="0.7" stroke="none"/></g>
+<g transform="rotate(144.00)"><path d="M0 11 Q-1 28 0 56" stroke-width="1" fill="none"/><circle cy="62" r="0.7" stroke="none"/></g>
+<g transform="rotate(154.29)"><path d="M0 12 Q-1 28 0 47" stroke-width="1" fill="none"/><circle cy="53" r="1.6" stroke="none"/></g>
+<g transform="rotate(164.57)"><path d="M0 5 Q-1 28 0 58" stroke-width="1.6" fill="none"/><circle cy="64" r="0.7" stroke="none"/></g>
+<g transform="rotate(174.86)"><path d="M0 6 Q-1 28 0 49" stroke-width="1" fill="none"/><circle cy="55" r="0.7" stroke="none"/></g>
+<g transform="rotate(185.14)"><path d="M0 7 Q-1 28 0 60" stroke-width="1" fill="none"/><circle cy="66" r="1.6" stroke="none"/></g>
+<g transform="rotate(195.43)"><path d="M0 8 Q-1 28 0 51" stroke-width="1" fill="none"/><circle cy="57" r="0.7" stroke="none"/></g>
+<g transform="rotate(205.71)"><path d="M0 9 Q-1 28 0 42" stroke-width="1.6" fill="none"/><circle cy="48" r="0.7" stroke="none"/></g>
+<g transform="rotate(216.00)"><path d="M0 10 Q-1 28 0 53" stroke-width="1" fill="none"/><circle cy="59" r="1.6" stroke="none"/></g>
+<g transform="rotate(226.29)"><path d="M0 11 Q-1 28 0 44" stroke-width="1" fill="none"/><circle cy="50" r="0.7" stroke="none"/></g>
+<g transform="rotate(236.57)"><path d="M0 12 Q-1 28 0 55" stroke-width="1" fill="none"/><circle cy="61" r="0.7" stroke="none"/></g>
+<g transform="rotate(246.86)"><path d="M0 5 Q-1 28 0 46" stroke-width="1.6" fill="none"/><circle cy="52" r="1.6" stroke="none"/></g>
+<g transform="rotate(257.14)"><path d="M0 6 Q-1 28 0 57" stroke-width="1" fill="none"/><circle cy="63" r="0.7" stroke="none"/></g>
+<g transform="rotate(267.43)"><path d="M0 7 Q-1 28 0 48" stroke-width="1" fill="none"/><circle cy="54" r="0.7" stroke="none"/></g>
+<g transform="rotate(277.71)"><path d="M0 8 Q-1 28 0 59" stroke-width="1" fill="none"/><circle cy="65" r="1.6" stroke="none"/></g>
+<g transform="rotate(288.00)"><path d="M0 9 Q-1 28 0 50" stroke-width="1.6" fill="none"/><circle cy="56" r="0.7" stroke="none"/></g>
+<g transform="rotate(298.29)"><path d="M0 10 Q-1 28 0 61" stroke-width="1" fill="none"/><circle cy="67" r="0.7" stroke="none"/></g>
+<g transform="rotate(308.57)"><path d="M0 11 Q-1 28 0 52" stroke-width="1" fill="none"/><circle cy="58" r="1.6" stroke="none"/></g>
+<g transform="rotate(318.86)"><path d="M0 12 Q-1 28 0 43" stroke-width="1" fill="none"/><circle cy="49" r="0.7" stroke="none"/></g>
+<g transform="rotate(329.14)"><path d="M0 5 Q-1 28 0 54" stroke-width="1.6" fill="none"/><circle cy="60" r="0.7" stroke="none"/></g>
+<g transform="rotate(339.43)"><path d="M0 6 Q-1 28 0 45" stroke-width="1" fill="none"/><circle cy="51" r="1.6" stroke="none"/></g>
+<g transform="rotate(349.71)"><path d="M0 7 Q-1 28 0 56" stroke-width="1" fill="none"/><circle cy="62" r="0.7" stroke="none"/></g>
+</g><path id="star" fill="url(#gold)" d="M0 -7L1.4 -1.4 5 0 1.4 1.4 0 7 -1.4 1.4 -5 0 -1.4 -1.4Z"/></defs>
+<use href="#rays" transform="translate(25 32) scale(1.15)" opacity=".65"/>
+<use href="#rays" transform="translate(116 24) scale(0.42)" opacity=".65"/>
+<use href="#rays" transform="translate(414 54) scale(0.94)" opacity=".65"/>
+<use href="#rays" transform="translate(349 12) scale(0.51)" opacity=".65"/>
+<use href="#rays" transform="translate(19 553) scale(1.12)" opacity=".65"/>
+<use href="#rays" transform="translate(425 565) scale(1.22)" opacity=".65"/>
+<use href="#star" x="96" y="63"/>
+<use href="#star" x="53" y="109"/>
+<use href="#star" x="109" y="47"/>
+<use href="#star" x="151" y="38"/>
+<use href="#star" x="322" y="60"/>
+<use href="#star" x="375" y="114"/>
+<use href="#star" x="408" y="142"/>
+<use href="#star" x="91" y="527"/>
+<use href="#star" x="349" y="519"/>
+<use href="#star" x="375" y="478"/>
+<use href="#star" x="23" y="462"/>
+</svg>
