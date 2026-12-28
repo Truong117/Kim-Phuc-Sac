@@ -106,7 +106,7 @@ async function setup(
             : options.crmOnly
               ? ["customers"]
               : options.crm
-                ? ["customers", "website-leads"]
+                ? ["customers", "website-leads", "ai.assistant"]
                 : ["website-leads"],
         },
       });
@@ -613,6 +613,78 @@ test("A stale request preserves the consultation and can be unchecked to save on
   expect(state.activities[1]).not.toHaveProperty("complete_website_lead_id");
   expect(state.activities[1]).not.toHaveProperty("expected_lead_revision");
   expect(state.writes).toEqual([]);
+});
+
+test("KPS assistant preserves filters, keeps text private and rechecks moved leads", async ({
+  page,
+}) => {
+  const state = await setup(page, { crm: true, sales: true });
+  const calls: string[] = [];
+  let moved = false;
+  await page.route("**/api/assistant*", async (route) => {
+    const url = new URL(route.request().url());
+    calls.push(url.search);
+    expect(route.request().method()).toBe("GET");
+    await route.fulfill({
+      json: {
+        topics: ["leads", "care", "today", "report", "help"],
+        department: "Kinh doanh",
+        organization: false,
+        at: "2026-12-18T09:15:00+07:00",
+        result: url.searchParams.has("topic")
+          ? {
+              total: moved ? 0 : 1,
+              pages: 1,
+              rows: moved
+                ? []
+                : [
+                    {
+                      label: "TV-000124",
+                      detail: "Kem chống nắng · 08:35",
+                      to: "/website-leads/124",
+                    },
+                  ],
+            }
+          : undefined,
+      },
+    });
+  });
+  await page.goto("/website-leads");
+  const launch = page.getByRole("button", { name: "Mở trợ lý KPS" });
+  await launch.click();
+  const dialog = page.getByRole("dialog", { name: "Trợ lý KPS" });
+  const input = dialog.getByRole("textbox", { name: "Nhập câu hỏi" });
+  await expect(dialog.getByText("Phiếu mới của tôi")).toBeVisible();
+  await input.fill("gửi mail cho a@example.test");
+  await input.press("Enter");
+  await expect(dialog.getByText(/Hãy bỏ thông tin/)).toBeVisible();
+  await input.fill("khach hom nay");
+  await input.press("Enter");
+  await expect(dialog.getByText(/Bạn muốn xem phiếu mới/)).toBeVisible();
+  await input.fill("phieu moi");
+  await input.press("Enter");
+  await expect(dialog.getByText("TV-000124")).toBeVisible();
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 770 });
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+  await launch.click();
+  await expect(dialog.getByText("TV-000124")).toBeVisible();
+  await dialog.getByRole("button", { name: "Mở rộng" }).click();
+  await expect(page).toHaveURL(/ai\/assistant$/);
+  const assistant = page.getByRole("region", { name: "Trợ lý KPS" });
+  const lead = assistant.getByRole("button", { name: /TV-000124/ });
+  await expect(lead).toBeVisible();
+  moved = true;
+  await lead.click();
+  await expect(assistant.getByText(/Danh sách vừa thay đổi/)).toBeVisible();
+  await expect(lead).toHaveCount(0);
+  expect(calls.every((q) => !q || q === "?topic=leads")).toBe(true);
+  expect(state.writes).toHaveLength(0);
 });
 
 test("The assistant launcher leaves the linked profile accessible at its scroll position", async ({

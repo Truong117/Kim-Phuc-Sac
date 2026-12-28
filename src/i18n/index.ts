@@ -3,6 +3,7 @@ import { initReactI18next } from "react-i18next";
 
 import viCommon from "../locales/vi/common.json";
 import viCrm from "../locales/vi/crm.json";
+import viAssistant from "../locales/vi/assistant.json";
 import {
   defaultLocale,
   getLanguage,
@@ -12,7 +13,7 @@ import {
 
 export const resources = {
   vi: {
-    common: { ...viCommon, crm: viCrm },
+    common: { ...viCommon, crm: viCrm, assistant: viAssistant },
   },
 } as const;
 
