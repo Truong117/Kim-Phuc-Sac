@@ -1,4 +1,61 @@
 {
+  "newYear2027": {
+    "open": "Mở thiệp năm mới",
+    "readAgain": "Xem lại thiệp năm mới",
+    "title": "Chúc mừng năm mới",
+    "hint": "Bạn có thể mở thiệp ở đây nhé!",
+    "dedication": "Gửi {name}",
+    "fallbackName": "bạn",
+    "later": "Để sau",
+    "close": "Đóng thiệp",
+    "replay": "Xem bìa",
+    "date": "01 · 01 · 2027",
+    "signature": "Đại gia đình Kim Phục Sắc",
+    "letters": [
+      {
+        "title": "Năm mới bình an",
+        "recipient": "{name} thân mến,",
+        "body": "Một năm nữa lại qua rồi. Cảm ơn bạn vì những cố gắng trong suốt năm qua, vì đã cùng anh chị em ở KPS lo bao việc lớn nhỏ.",
+        "wish": "Năm mới, chúc bạn và gia đình luôn mạnh khỏe, bình an. Mong những điều bạn đang ấp ủ sẽ sớm thành hiện thực."
+      },
+      {
+        "title": "Nhẹ lòng hơn",
+        "recipient": "{name} à,",
+        "body": "Năm qua bạn đã vất vả rồi. Cảm ơn bạn đã dành nhiều tâm sức cho công việc ở Kim Phục Sắc.",
+        "wish": "Mong năm mới sẽ nhẹ nhàng hơn với bạn. Chúc bạn công việc thuận lợi, thu nhập tốt hơn và có thêm thời gian dành cho những người mình thương."
+      },
+      {
+        "title": "Vui mỗi ngày",
+        "recipient": "{name} thân mến,",
+        "body": "Chúc bạn một năm mới thật nhiều niềm vui. Mong bạn luôn khỏe mạnh, gia đình hạnh phúc và mỗi ngày đến KPS đều là một ngày vui.",
+        "wish": "Cảm ơn bạn đã cùng làm, cùng cười và cùng anh chị em mình vượt qua những hôm bận rộn nhất."
+      },
+      {
+        "title": "Một lời cảm ơn",
+        "recipient": "{name} à,",
+        "body": "Ngày thường gặp nhau, anh chị em mình cứ mải nói chuyện công việc. Hôm nay, KPS muốn dành vài dòng để cảm ơn bạn vì đã luôn tận tình với mọi người.",
+        "wish": "Sang năm mới, chúc bạn được làm những việc mình yêu thích và thấy vui với những gì mình làm được."
+      },
+      {
+        "title": "Bữa cơm nhà",
+        "recipient": "{name} thân mến,",
+        "body": "Cảm ơn bạn đã dành nhiều thời gian cho KPS. Nhân dịp năm mới, cho anh chị em mình gửi lời thăm đến cả nhà bạn nữa nhé.",
+        "wish": "Chúc mọi người luôn mạnh khỏe, có thêm nhiều bữa cơm đông đủ, ăn xong vẫn còn ngồi lại kể chuyện cho nhau nghe."
+      },
+      {
+        "title": "Hẹn với chính mình",
+        "recipient": "{name} à,",
+        "body": "Chúc bạn một năm mới có nhiều thời gian cho riêng mình, để đi làm tóc, đi chơi xa hay đơn giản là ngủ một giấc chẳng cần đặt báo thức.",
+        "wish": "Mong những điều bạn vẫn hẹn “để hôm nào rảnh” năm nay đều có ngày hẹn trên lịch."
+      },
+      {
+        "title": "Cả nhà an vui",
+        "recipient": "{name} thân mến,",
+        "body": "Cảm ơn bạn đã cùng anh chị em mình làm nên một năm đáng nhớ ở Kim Phục Sắc.",
+        "wish": "Chúc cả nhà mình một năm mới mạnh khỏe, làm ăn thuận lợi, cuộc sống đủ đầy. Mong mỗi tối về nhà, ai cũng có chuyện vui để kể cho nhau nghe."
+      }
+    ]
+  },
   "christmas": {
     "openGift": "Mở quà Giáng sinh",
     "readAgain": "Xem lại thiệp Giáng sinh",

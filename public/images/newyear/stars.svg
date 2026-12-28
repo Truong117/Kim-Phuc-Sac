@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 257" preserveAspectRatio="none">
+  <defs>
+    <path id="star" d="M0 -7L1 -1.4 4.5 0 1 1.4 0 7 -1 1.4 -4.5 0 -1 -1.4Z" fill="#ffe29e" transform="rotate(9)" />
+  </defs>
+  <g opacity=".85">
+    <use href="#star" transform="translate(40 92) scale(.65)" />
+    <use href="#star" transform="translate(393 85)" />
+    <use href="#star" transform="translate(58 174) scale(1.2)" />
+    <use href="#star" transform="translate(358 210) scale(.8)" />
+    <use href="#star" transform="translate(416 139) scale(.6)" />
+  </g>
+  <g opacity=".44">
+    <use href="#star" transform="translate(85 228) scale(.55)" />
+    <use href="#star" transform="translate(27 208) scale(.34)" />
+    <use href="#star" transform="translate(336 157) scale(.45)" />
+    <use href="#star" transform="translate(103 90) scale(.45)" />
+  </g>
+</svg>
