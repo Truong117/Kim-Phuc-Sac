@@ -37,7 +37,6 @@ const LayoutContent = ({
     >
       {workspace === "spa" ? <SpaSidebar /> : <AppSidebar />}
       <Backdrop />
-      {workspace === "internal" && <KpsChatBubble />}
 
       <div
         className={cn(
@@ -53,6 +52,7 @@ const LayoutContent = ({
         )}
         <main className="mx-auto w-full max-w-375 p-4 md:p-6">
           {children ?? <Outlet />}
+          {workspace === "internal" && <KpsChatBubble />}
         </main>
       </div>
       {supported && christmas.visible && <ChristmasGreeting campaign={christmas} />}

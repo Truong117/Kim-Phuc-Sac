@@ -9,6 +9,7 @@ import { spaUiPreviewEnabled } from "./features/spa/config";
 import { ScrollToTop } from "./components/common/ScrollToTop";
 import AppLayout from "./layout/AppLayout";
 import AiCosts from "./pages/AI/AiCosts";
+import Assistant from "./pages/AI/Assistant";
 import AiDailyInsights from "./pages/AI/WorkReportInsights";
 import AiExecutiveDashboard from "./pages/AI/AiExecutiveDashboard";
 import Account from "./pages/Account/Account";
@@ -234,12 +235,7 @@ export default function App() {
                 <Route
                   element={<AuthorizationRoute navigationKey="ai.assistant" />}
                 >
-                  <Route
-                    path="/ai/assistant"
-                    element={
-                      <ModulePlaceholder titleKey="modules.aiAssistant" />
-                    }
-                  />
+                  <Route path="/ai/assistant" element={<Assistant />} />
                 </Route>
                 <Route
                   element={<AuthorizationRoute navigationKey="employees" />}
