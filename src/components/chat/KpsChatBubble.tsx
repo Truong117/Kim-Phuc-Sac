@@ -278,7 +278,7 @@ function Session({ role }: { role?: string }) {
         "text-sm text-gray-900 kps-ai-theme outline-none dark:text-white " +
         (expanded
           ? "min-w-0"
-          : "fixed inset-0 z-[100000] flex flex-col overflow-hidden bg-white shadow-2xl md:inset-auto md:end-6 md:bottom-6 md:h-[min(700px,calc(100dvh-7rem))] md:w-[424px] md:rounded-2xl md:border md:border-gray-200 dark:border-gray-700 dark:bg-gray-900")
+          : "fixed inset-0 z-[1000000] flex flex-col overflow-hidden bg-white shadow-2xl md:inset-auto md:end-6 md:bottom-6 md:z-[100000] md:h-[min(700px,calc(100dvh-7rem))] md:w-[424px] md:rounded-2xl md:border md:border-gray-200 dark:border-gray-700 dark:bg-gray-900")
       }
     >
       {expanded ? (
@@ -303,7 +303,7 @@ function Session({ role }: { role?: string }) {
             <p className="text-xs">{t("readOnly")}</p>
           </div>
           <button
-            className="p-2"
+            className="p-3"
             aria-label={t("new")}
             title={t("new")}
             onClick={reset}
@@ -311,7 +311,7 @@ function Session({ role }: { role?: string }) {
             <PlusIcon className="size-5" />
           </button>
           <button
-            className="p-2"
+            className="p-3"
             aria-label={t("expand")}
             title={t("expand")}
             onClick={() => {
@@ -425,7 +425,7 @@ function Session({ role }: { role?: string }) {
                 aria-label={t("send")}
                 disabled={!input.trim() || busy || !menu}
               >
-                <ArrowRightIcon className="size-5" />
+                <ArrowRightIcon className="size-5 fill-current" />
               </button>
             </div>
             <p className="mt-2 text-center text-[11px] text-gray-500 dark:text-gray-400">

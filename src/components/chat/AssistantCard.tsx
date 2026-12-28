@@ -157,7 +157,12 @@ export default function AssistantCard({
             </span>
           )}
         </div>
-        {row.to && <ArrowRightIcon className="size-4 shrink-0" aria-hidden />}
+        {row.to && (
+          <ArrowRightIcon
+            className="size-4 shrink-0 fill-current"
+            aria-hidden
+          />
+        )}
       </>
     );
   }
@@ -220,7 +225,7 @@ export default function AssistantCard({
         {a.to && (
           <button className={outline} onClick={() => ask(query, full, a.to)}>
             {t("view")}
-            <ArrowRightIcon className="size-4" />
+            <ArrowRightIcon className="size-4 fill-current" />
           </button>
         )}
       </div>
