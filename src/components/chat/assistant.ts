@@ -127,7 +127,7 @@ export function matchQuestion(
   if (/\b(cong ty|toan bo|to chuc)\b/.test(text) && !menu.organization)
     return { hint: "restricted" };
   if (
-    /\b(tien do|chua bao cao|chua nop|ai chua|cong ty|phong ban|bao cao phong|phong toi|da nop)\b/.test(
+    /\b(tien do|chua bao cao|chua nop|ai chua|cong ty|phong ban|bao cao phong|phong toi|da nop|bao cao cua phong)\b/.test(
       text,
     )
   )

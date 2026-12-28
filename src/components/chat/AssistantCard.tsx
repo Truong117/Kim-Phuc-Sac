@@ -1,4 +1,11 @@
 import { useTranslation } from "react-i18next";
+import { useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { apiRequest } from "@/services/apiClient";
+import {
+  workReportDraftKey,
+  parseWorkReportDraftValue,
+} from "@/services/workReportDraftStorage";
 import { ArrowRightIcon, DocsIcon, TimeIcon } from "@/icons";
 import {
   sourceScope,
@@ -9,12 +16,67 @@ import {
 } from "./assistant";
 
 export const outline =
-  "inline-flex items-center justify-center gap-1 rounded-lg border border-brand-200 px-3 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-gray-600 dark:text-brand-200 dark:hover:bg-gray-800";
+  "inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-brand-200 px-3 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-gray-600 dark:text-brand-200 dark:hover:bg-gray-800";
 export const primary =
-  "inline-flex items-center justify-center gap-2 rounded-lg bg-kps-primary px-3 py-2 text-sm font-semibold text-white hover:bg-kps-primary-hover disabled:opacity-50";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-kps-primary px-3 py-2 text-sm font-semibold text-white hover:bg-kps-primary-hover disabled:opacity-50";
 const group =
   "rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900";
 const timeText = (date: string) => date.slice(11, 16);
+function DraftNote({ date }: { date: string }) {
+  const { currentUser } = useAuth();
+  const { t } = useTranslation("common", { keyPrefix: "assistant" });
+  const [draft] = useState(() => {
+    if (!currentUser) return false;
+    const context = { userId: String(currentUser.id), reportDate: date };
+    try {
+      const value = localStorage.getItem(workReportDraftKey(context));
+      return parseWorkReportDraftValue(value, context).status === "found";
+    } catch {
+      return false;
+    }
+  });
+  return <p className="text-xs">{t(draft ? "draft" : "local")}</p>;
+}
+
+function Feedback({ topic }: { topic: Topic }) {
+  const { t } = useTranslation("common", { keyPrefix: "assistant" });
+  const [state, setState] = useState<"ready" | "sending" | "done" | "error">(
+    "ready",
+  );
+  async function submit(helpful: boolean) {
+    setState("sending");
+    try {
+      await apiRequest("/api/assistant/feedback", {
+        method: "POST",
+        body: JSON.stringify({ topic, helpful }),
+      });
+      setState("done");
+    } catch {
+      setState("error");
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+      {state === "done" ? (
+        t("thanks")
+      ) : (
+        <>
+          <span>{t(state === "error" ? "feedbackFailed" : "helpful")}</span>
+          {[true, false].map((value) => (
+            <button
+              key={String(value)}
+              disabled={state === "sending"}
+              className="min-h-11 min-w-11 font-semibold text-brand-700 underline dark:text-brand-200"
+              onClick={() => submit(value)}
+            >
+              {t(value ? "yes" : "no")}
+            </button>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
 function Meter({ value, max }: { value: number; max: number }) {
   return max > 0 ? (
     <div
@@ -220,6 +282,7 @@ export default function AssistantCard({
               </p>
               <Meter value={counts.submitted} max={counts.expected} />
               <p>{t("remaining", { n: counts.missing })}</p>
+              {a.cutoff && <p>{t("cutoff", { time: timeText(a.cutoff) })}</p>}
             </>
           ) : (
             <p>{t("noPeople")}</p>
@@ -245,7 +308,7 @@ export default function AssistantCard({
             {a.cutoff && a.state !== "non_working_day" && (
               <p>{t("cutoff", { time: timeText(a.cutoff) })}</p>
             )}
-            <p className="text-xs">{t("local")}</p>
+            <DraftNote date={menu.at.slice(0, 10)} />
           </>
         )}
         {history && <p>{t(rows.length ? "latest" : "empty")}</p>}
@@ -321,6 +384,7 @@ export default function AssistantCard({
           {t("refresh")}
         </button>
       </div>
+      <Feedback topic={topic} />
     </div>
   );
 }

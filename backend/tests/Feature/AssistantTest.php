@@ -95,6 +95,9 @@ class AssistantTest extends TestCase
         }
         $this->getJson('/api/assistant?topic=leads&user_id=2')->assertUnprocessable();
         $this->getJson('/api/assistant?topic=leads&page=-1')->assertUnprocessable();
+        $this->postJson('/api/assistant/feedback', ['topic' => 'leads', 'helpful' => true])->assertNoContent();
+        $this->postJson('/api/assistant/feedback', ['topic' => 'leads', 'helpful' => true, 'text' => 'secret'])->assertUnprocessable();
+        $this->postJson('/api/assistant/feedback', ['topic' => 'costs', 'helpful' => true])->assertForbidden();
         config(['assistant.disabled' => ['leads']]);
         $this->getJson('/api/assistant?topic=leads')->assertForbidden();
         foreach ([['assistant.users' => ['999999']], ['assistant.users' => ['*'], 'assistant.enabled' => false]] as $settings) {

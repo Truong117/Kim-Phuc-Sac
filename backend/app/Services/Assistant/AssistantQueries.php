@@ -134,7 +134,8 @@ final class AssistantQueries
             }
         }
 
-        return ['working' => $dashboard['is_working_day'], 'counts' => $dashboard['reporting'], 'rows' => $rows, 'to' => '/'];
+        return ['working' => $dashboard['is_working_day'], 'cutoff' => $dashboard['cutoff_at'],
+            'counts' => $dashboard['reporting'], 'rows' => $rows, 'to' => '/'];
     }
 
     private function history(User $viewer, int $days): array

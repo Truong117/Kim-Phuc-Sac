@@ -15,6 +15,7 @@ import { useAuthorization } from "@/hooks/useAuthorization";
 import { apiRequest, ApiServiceError } from "@/services/apiClient";
 import {
   matchQuestion,
+  sourceScope,
   suggestions,
   type Menu,
   type Topic,
@@ -321,7 +322,7 @@ function Session({ role }: { role?: string }) {
           >
             <GridIcon className="size-5" />
           </button>
-          <button className="p-2" aria-label={t("close")} onClick={close}>
+          <button className="p-3" aria-label={t("close")} onClick={close}>
             <CloseIcon className="size-5" />
           </button>
         </header>
@@ -341,7 +342,14 @@ function Session({ role }: { role?: string }) {
         >
           <div className="flex min-h-10 items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-4 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
             <span className="truncate">
-              {query ? t("source." + query.topic) : role || t("role")}
+              {query && menu
+                ? [
+                    t("source." + query.topic),
+                    (sourceScope(query.topic, menu) === "department" &&
+                      menu.department) ||
+                      t("scope." + sourceScope(query.topic, menu)),
+                  ].join(" · ")
+                : role || t("role")}
             </span>
             {menu && (
               <button

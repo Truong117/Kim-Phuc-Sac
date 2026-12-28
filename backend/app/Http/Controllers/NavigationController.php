@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\DataScope;
 use App\Models\User;
 use App\Services\AI\AiReportAccess;
+use App\Services\Assistant\AssistantAccess;
 use App\Services\AuthorizationService;
 use App\Services\ReportParticipationService;
 use App\Services\Social\Analytics\FacebookAnalyticsAccess;
@@ -50,7 +51,7 @@ class NavigationController extends Controller
 
             $isAllowed = $authorization->allows($user, $permission);
             if ($navigationKey === 'ai.assistant') {
-                $isAllowed = $isAllowed && app(\App\Services\Assistant\AssistantAccess::class)->enabled($user);
+                $isAllowed = $isAllowed && app(AssistantAccess::class)->enabled($user);
             }
             if ($navigationKey === 'website-leads') {
                 $isAllowed = $isAllowed && config('website_leads.enabled') && Schema::hasTable('website_leads') && Schema::hasTable('website_lead_routes');
