@@ -6,7 +6,7 @@ import {
   workReportDraftKey,
   parseWorkReportDraftValue,
 } from "@/services/workReportDraftStorage";
-import { ArrowRightIcon, DocsIcon, TimeIcon } from "@/icons";
+import { AiIcon, ArrowRightIcon, DocsIcon, TimeIcon } from "@/icons";
 import {
   sourceScope,
   type Menu,
@@ -40,15 +40,15 @@ function DraftNote({ date }: { date: string }) {
 
 function Feedback({ topic }: { topic: Topic }) {
   const { t } = useTranslation("common", { keyPrefix: "assistant" });
-  const [state, setState] = useState<"ready" | "sending" | "done" | "error">(
-    "ready",
-  );
-  async function submit(helpful: boolean) {
+  const [state, setState] = useState<
+    "ready" | "reason" | "sending" | "done" | "error"
+  >("ready");
+  async function submit(helpful: boolean, reason?: string) {
     setState("sending");
     try {
       await apiRequest("/api/assistant/feedback", {
         method: "POST",
-        body: JSON.stringify({ topic, helpful }),
+        body: JSON.stringify({ topic, helpful, reason }),
       });
       setState("done");
     } catch {
@@ -57,7 +57,22 @@ function Feedback({ topic }: { topic: Topic }) {
   }
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-      {state === "done" ? (
+      {state === "reason" ? (
+        <>
+          <span>{t("ai.feedback")}</span>
+          {["scope", "period", "data", "unclear", "skip"].map((reason) => (
+            <button
+              key={reason}
+              className={outline}
+              onClick={() =>
+                submit(false, reason === "skip" ? undefined : reason)
+              }
+            >
+              {t("ai.reason." + reason)}
+            </button>
+          ))}
+        </>
+      ) : state === "done" ? (
         t("thanks")
       ) : (
         <>
@@ -67,7 +82,7 @@ function Feedback({ topic }: { topic: Topic }) {
               key={String(value)}
               disabled={state === "sending"}
               className="min-h-11 min-w-11 font-semibold text-brand-700 underline dark:text-brand-200"
-              onClick={() => submit(value)}
+              onClick={() => (value ? submit(true) : setState("reason"))}
             >
               {t(value ? "yes" : "no")}
             </button>
@@ -98,6 +113,9 @@ type Props = {
   setFull: (full: boolean) => void;
   side?: boolean;
   expanded: boolean;
+  assisted?: boolean;
+  onDraft?: () => void;
+  draftLabel?: string;
 };
 
 export default function AssistantCard({
@@ -108,6 +126,9 @@ export default function AssistantCard({
   setFull,
   side = false,
   expanded,
+  assisted,
+  onDraft,
+  draftLabel,
 }: Props) {
   const { t, i18n } = useTranslation("common", { keyPrefix: "assistant" });
   const a = menu.result!;
@@ -233,8 +254,9 @@ export default function AssistantCard({
   const counts = a.counts;
   return (
     <div className="space-y-3">
-      <div className="ms-auto w-fit max-w-[92%] rounded-2xl rounded-ee-sm bg-brand-100 px-4 py-2 font-medium text-brand-950 min-[1200px]:bg-kps-primary min-[1200px]:text-white dark:bg-brand-800 dark:text-white">
+      <div className="ms-auto w-fit max-w-[92%] rounded-2xl rounded-ee-sm bg-kps-primary px-4 py-2 font-medium text-white">
         {t("topic." + topic)}
+        {topic === "care" && " · " + t(window)}
       </div>
       {topic === "history" && (
         <div className="flex flex-wrap gap-2">
@@ -265,6 +287,13 @@ export default function AssistantCard({
         </div>
       )}
       <div className="space-y-2 rounded-2xl bg-brand-50 p-4 leading-relaxed dark:bg-gray-800">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+          <span className="inline-flex items-center gap-1 rounded-lg bg-brand-100 px-2 py-1 text-brand-800 dark:bg-gray-700 dark:text-brand-200">
+            <DocsIcon aria-hidden className="size-4" />
+            {t("ai.kps")}
+          </span>
+          {assisted && <span>{t("ai.assisted")}</span>}
+        </div>
         {a.total !== undefined && (
           <p className="font-semibold">
             {t("total." + topic, {
@@ -273,7 +302,11 @@ export default function AssistantCard({
             })}
           </p>
         )}
-        {window === "upcoming" && <p>{t("range")}</p>}
+        {window === "upcoming" && (
+          <p>
+            {t("range")} {upcomingDates(menu.at)}
+          </p>
+        )}
         {progress &&
           (!a.working ? (
             <p>{t("noReport")}</p>
@@ -286,8 +319,10 @@ export default function AssistantCard({
                 {t("saved")}
               </p>
               <Meter value={counts.submitted} max={counts.expected} />
-              <p>{t("remaining", { n: counts.missing })}</p>
-              {a.cutoff && <p>{t("cutoff", { time: timeText(a.cutoff) })}</p>}
+              <div className="flex flex-wrap justify-between gap-1">
+                <p>{t("remaining", { n: counts.missing })}</p>
+                {a.cutoff && <p>{t("cutoff", { time: timeText(a.cutoff) })}</p>}
+              </div>
             </>
           ) : (
             <p>{t("noPeople")}</p>
@@ -317,9 +352,13 @@ export default function AssistantCard({
           </>
         )}
         {history && <p>{t(rows.length ? "latest" : "empty")}</p>}
+        {topic === "help" && (
+          <p className="font-semibold">{t("ai.guideChoice")}</p>
+        )}
         {topic === "help" &&
-          (["report", "today", "leads", "history", "help"] as Topic[]).map(
-            (key) => (
+          (["report", "today", "leads", "history", "help"] as Topic[])
+            .filter((key) => menu.topics.includes(key))
+            .map((key) => (
               <details key={key} className="py-1">
                 <summary className="cursor-pointer font-medium">
                   {t("guide." + key + ".0")}
@@ -334,11 +373,10 @@ export default function AssistantCard({
                   </button>
                 )}
               </details>
-            ),
-          )}
+            ))}
       </div>
-      {rows.length > 0 && (
-        <div className={expanded ? "min-[1200px]:hidden" : ""}>
+      {rows.length > 0 && !expanded && (
+        <div>
           {progress ? (
             <details>
               <summary className="mb-2 cursor-pointer font-medium">
@@ -385,6 +423,12 @@ export default function AssistantCard({
             )}
           </button>
         )}
+        {onDraft && (
+          <button className={outline} onClick={onDraft}>
+            <AiIcon className="size-5" aria-hidden />
+            {draftLabel}
+          </button>
+        )}
         <button className={outline} onClick={() => ask(query, full)}>
           {t("refresh")}
         </button>
@@ -392,4 +436,16 @@ export default function AssistantCard({
       <Feedback topic={topic} />
     </div>
   );
+}
+
+function upcomingDates(at: string) {
+  const date = Date.parse(at.slice(0, 10) + "T00:00:00Z");
+  if (!Number.isFinite(date)) return "";
+  return [1, 7]
+    .map((days) =>
+      new Date(date + days * 86400000).toLocaleDateString("vi-VN", {
+        timeZone: "UTC",
+      }),
+    )
+    .join(" – ");
 }

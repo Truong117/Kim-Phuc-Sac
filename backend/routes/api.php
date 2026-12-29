@@ -128,6 +128,9 @@ Route::middleware(['auth:sanctum', 'active_kps_membership'])->group(function () 
         ->middleware(['permission:ai.assistant.use', 'throttle:60,1,kps-assistant']);
     Route::post('/assistant/feedback', [AssistantController::class, 'feedback'])
         ->middleware(['permission:ai.assistant.use', 'throttle:15,1,kps-assistant-feedback']);
+    Route::post('/assistant/{action}', [AssistantController::class, 'ai'])
+        ->whereIn('action', ['intent', 'preview', 'draft', 'verify'])
+        ->middleware(['permission:ai.assistant.use', 'throttle:30,1,kps-assistant-ai']);
     Route::get('/integrations/mail/personal-weekly-recipients', [ReportMailController::class, 'recipients']);
     Route::get('/workspaces', WorkspaceController::class);
     Route::prefix('crm')->middleware('permission:customers.view')->group(function (): void {
