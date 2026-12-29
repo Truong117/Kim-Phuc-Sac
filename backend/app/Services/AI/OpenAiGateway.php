@@ -375,6 +375,7 @@ class OpenAiGateway
                         ),
                     ])
                     ->acceptJson()
+                    ->withOptions($this->setting('no_redirects', false) ? ['allow_redirects' => false] : [])
                     ->connectTimeout(min(
                         self::HARD_MAX_CONNECT_TIMEOUT_SECONDS,
                         max(1, (int) $this->setting('connect_timeout_seconds', 10)),
@@ -404,7 +405,7 @@ class OpenAiGateway
     }
 
     /** @return array{record: AiUsageRecord, cached: bool} */
-    private function reserve(
+    protected function reserve(
         AiGatewayRequest $request,
         string $fingerprint,
         string $model,
@@ -501,7 +502,7 @@ class OpenAiGateway
     }
 
     /** @param array<string, mixed> $result */
-    private function complete(
+    protected function complete(
         AiUsageRecord $record,
         array $result,
         int $durationMs,
@@ -575,7 +576,7 @@ class OpenAiGateway
         });
     }
 
-    private function fail(
+    protected function fail(
         AiUsageRecord $record,
         string $errorCode,
         int $durationMs,
@@ -825,7 +826,7 @@ class OpenAiGateway
         return true;
     }
 
-    private function reasoningEffort(AiGatewayRequest $request, string $model): ?string
+    protected function reasoningEffort(AiGatewayRequest $request, string $model): ?string
     {
         if ($request->reasoningEffort === null || trim($request->reasoningEffort) === '') {
             return null;

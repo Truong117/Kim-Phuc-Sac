@@ -4,6 +4,7 @@ namespace App\Services\AI;
 
 use App\Models\AiBudgetPeriod;
 use App\Models\AiUsageRecord;
+use App\Services\Assistant\AssistantAiBudget;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -11,6 +12,12 @@ use Illuminate\Support\Facades\Schema;
 /** Append-only estimated charges, not a copy of the provider's cash balance. */
 final class AiCostLedger
 {
+    // One OpenAI wallet, two independent reservation ceilings.
+    public static function openAiPools(): array
+    {
+        return app()->environment('staging', 'testing') ? ['openai', AssistantAiBudget::POOL] : ['openai'];
+    }
+
     public static function record(AiUsageRecord $record, AiBudgetPeriod $period, int $providerAttempts = 1): void
     {
         if ($record->provider !== 'openai' || ! Schema::hasTable('ai_cost_charge_entries')) {
@@ -41,7 +48,7 @@ final class AiCostLedger
     public static function reservations(int $organization): int
     {
         return (int) DB::table('ai_usage_records as u')->join('ai_budget_periods as p', 'p.id', '=', 'u.ai_budget_period_id')
-            ->where('u.organization_id', $organization)->where('p.environment', config('app.env'))->where('p.provider', 'openai')
+            ->where('u.organization_id', $organization)->where('p.environment', config('app.env'))->whereIn('p.provider', self::openAiPools())
             ->where('u.provider', 'openai')->where('u.status', 'running')->sum('u.reserved_cost_microusd');
     }
 
