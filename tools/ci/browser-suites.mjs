@@ -3,6 +3,7 @@
 export const criticalSmokeSpec = "critical-smoke-ui.spec.ts";
 
 export const browserSpecs = Object.freeze([
+  "auth-wakeup-ui.spec.ts",
   "spa-ui.spec.ts",
   "crm-ui.spec.ts",
   "report-validation-ui.spec.ts",

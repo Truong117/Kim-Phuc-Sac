@@ -3,10 +3,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { Navigate, Outlet, useLocation } from "react-router";
 
 export default function ProtectedRoute() {
-  const { isAuthenticated, isInitializing } = useAuth();
+  const { isAuthenticated, sessionStatus } = useAuth();
   const location = useLocation();
 
-  if (isInitializing) {
+  if (sessionStatus !== "ready") {
     return <AuthLoadingScreen />;
   }
 

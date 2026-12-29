@@ -8,7 +8,7 @@ import Button from "@/components/ui/button/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthServiceError } from "@/services/authService";
 import type { LoginCredentials } from "@/types/auth";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 type FieldErrors = Partial<Record<keyof LoginCredentials, string>>;
@@ -18,7 +18,7 @@ const loginInputFocusClasses =
 
 export default function Login() {
   const { t } = useTranslation();
-  const { isAuthenticated, isInitializing, login } = useAuth();
+  const { isAuthenticated, sessionStatus, login } = useAuth();
   const [credentials, setCredentials] = useState<LoginCredentials>({
     email: "",
     password: "",
@@ -26,8 +26,12 @@ export default function Login() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [requestError, setRequestError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isWaiting, setIsWaiting] = useState(false);
+  const submission = useRef<AbortController | null>(null);
 
-  if (isInitializing) {
+  useEffect(() => () => submission.current?.abort(), []);
+
+  if (sessionStatus !== "ready") {
     return <AuthLoadingScreen />;
   }
 
@@ -54,20 +58,24 @@ export default function Login() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submission.current) return;
     setRequestError(null);
 
     if (!validate()) {
       return;
     }
 
+    const controller = new AbortController();
+    submission.current = controller;
     setIsSubmitting(true);
 
     try {
-      await login({
-        email: credentials.email.trim(),
-        password: credentials.password,
-      });
+      await login(
+        { email: credentials.email.trim(), password: credentials.password },
+        { signal: controller.signal, onWaiting: setIsWaiting },
+      );
     } catch (error) {
+      if (controller.signal.aborted) return;
       if (error instanceof AuthServiceError) {
         if ([401, 422].includes(error.status)) {
           setRequestError(t("auth.login.errors.invalidCredentials"));
@@ -82,7 +90,8 @@ export default function Login() {
         setRequestError(t("auth.login.errors.unexpected"));
       }
     } finally {
-      setIsSubmitting(false);
+      submission.current = null;
+      if (!controller.signal.aborted) setIsSubmitting(false);
     }
   };
 
@@ -158,6 +167,15 @@ export default function Login() {
                 aria-invalid={Boolean(fieldErrors.password)}
               />
             </div>
+
+            {isWaiting && (
+              <p
+                role="status"
+                className="rounded-lg bg-kps-primary/10 px-4 py-3 text-theme-sm text-gray-800 dark:bg-white/10 dark:text-gray-200"
+              >
+                {t("auth.waking")}
+              </p>
+            )}
 
             {requestError && (
               <div
