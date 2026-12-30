@@ -51,14 +51,16 @@ export default function EmployeeList() {
   const [referenceRequestVersion, setReferenceRequestVersion] = useState(0);
 
   useEffect(() => {
+    if (filters === queryFilters) return;
     const timeout = window.setTimeout(() => {
-      setQueryFilters({ ...filters });
+      setQueryFilters(filters);
+      setCurrentPage(1);
       setIsLoading(true);
       setListError(null);
     }, 300);
 
     return () => window.clearTimeout(timeout);
-  }, [filters]);
+  }, [filters, queryFilters]);
 
   useEffect(() => {
     const abortController = new AbortController();
@@ -118,14 +120,16 @@ export default function EmployeeList() {
       value: UserListFilters[Key],
     ) => {
       setFilters((current) => ({ ...current, [field]: value }));
-      setCurrentPage(1);
     },
     [],
   );
 
   const handleReset = () => {
     setFilters(initialFilters);
-    setCurrentPage(1);
+    if (queryFilters === initialFilters && currentPage !== 1) {
+      setIsLoading(true);
+      setCurrentPage(1);
+    }
   };
 
   const handlePageChange = (page: number) => {

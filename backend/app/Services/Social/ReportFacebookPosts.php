@@ -92,6 +92,7 @@ class ReportFacebookPosts
         if ($fresh === null || (int) $fresh->assignment_version !== (int) $connection->assignment_version || ! $this->principalAvailable($fresh)) {
             throw new RuntimeException('SOCIAL_CONNECTION_UNAVAILABLE');
         }
+        $organization = null;
         $rows = [];
         foreach ($batch['posts'] as $post) {
             $url = FacebookReference::url((string) ($post['permalink_url'] ?? ''));
@@ -113,8 +114,9 @@ class ReportFacebookPosts
             $picture = $this->picture($post['full_picture'] ?? null);
             $selection = ['source_url' => $source !== '' ? $source : $url, 'entry_id' => (int) $connection->integration_entry_id,
                 'page_id' => $connection->page_id, 'page_name' => $connection->page_name, 'external_id' => $post['id'], 'post_url' => $url];
+            $organization ??= $this->organization($actor);
             $rows[] = [...$selection, 'created_time' => $date, 'message' => mb_substr((string) ($post['message'] ?? ''), 0, 5000),
-                'picture' => $picture, 'type' => $type, 'selection_token' => $this->ticket($actor, $selection, $connection->revision, (int) $connection->assignment_version)];
+                'picture' => $picture, 'type' => $type, 'selection_token' => $this->ticket($actor, $selection, $connection->revision, (int) $connection->assignment_version, $organization)];
         }
         usort($rows, fn ($a, $b) => strcmp($b['created_time'], $a['created_time']) ?: strcmp($b['external_id'], $a['external_id']));
         $next = $batch['after'] !== null && $batch['after'] !== $after
@@ -135,9 +137,9 @@ class ReportFacebookPosts
             && (str_ends_with($host, '.fbcdn.net') || str_ends_with($host, '.fbsbx.com')) ? $value : null;
     }
 
-    private function ticket(User $actor, array $selection, int $revision, ?int $entryVersion = null): string
+    private function ticket(User $actor, array $selection, int $revision, ?int $entryVersion = null, ?int $organization = null): string
     {
-        return Crypt::encryptString(json_encode(['kind' => 'selection', 'actor' => $actor->id, 'organization' => $this->organization($actor),
+        return Crypt::encryptString(json_encode(['kind' => 'selection', 'actor' => $actor->id, 'organization' => $organization ?? $this->organization($actor),
             'revision' => $revision, 'entry_version' => $entryVersion, 'issued' => now()->timestamp, 'selection' => $selection], JSON_THROW_ON_ERROR));
     }
 
@@ -198,6 +200,11 @@ class ReportFacebookPosts
 
     public function present(User $viewer, array $selections, bool $editable): array
     {
-        return array_map(fn ($row) => [...$row, 'selection_token' => $editable ? $this->ticket($viewer, array_intersect_key($row, array_flip(['source_url', 'entry_id', 'page_id', 'page_name', 'external_id', 'post_url'])), $row['revision']) : ''], $selections);
+        $organization = $editable && $selections !== [] ? $this->organization($viewer) : null;
+        $fields = array_flip(['source_url', 'entry_id', 'page_id', 'page_name', 'external_id', 'post_url']);
+
+        return array_map(fn ($row) => [...$row, 'selection_token' => $editable
+            ? $this->ticket($viewer, array_intersect_key($row, $fields), $row['revision'], organization: $organization)
+            : ''], $selections);
     }
 }
