@@ -164,6 +164,12 @@ export interface FacebookAnalyticsData {
 
 export interface FacebookSamplingHealth {
   enabled: boolean;
+  failures?: number;
+  error_code?: string | null;
+  recovery_at?: string | null;
+  recovery_attempts?: number;
+  recovery_limit?: number;
+  retry_after?: string | null;
   status:
     | "off"
     | "blocked"

@@ -23,6 +23,7 @@ export interface MailHistoryEntry {
       | "report_reminder"
       | "reminder_test"
       | "ai_cost_alert"
+      | "facebook_sampling_alert"
       | "verification"
       | "connection_test"
       | "compose"

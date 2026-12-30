@@ -8,6 +8,20 @@ import type {
   FacebookAnalyticsPage,
 } from "@/types/facebookAnalytics";
 
+// Expire the manual cooldown without polling or triggering a provider sync.
+export function useFacebookSyncCooldown(until?: string | null) {
+  const [elapsed, setElapsed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!until) return;
+    const timer = window.setTimeout(
+      () => setElapsed(until),
+      Math.max(0, Date.parse(until) - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [until]);
+  return until && until !== elapsed ? until : null;
+}
+
 export function useFacebookAnalytics(
   pageId: number | null,
   from: string,

@@ -7,6 +7,7 @@ use App\Models\PersonalWeeklyMailDelivery;
 use App\Models\ReportAutomationCycle;
 use App\Models\ReportAutomationDelivery;
 use App\Models\User;
+use App\Services\Social\Analytics\FacebookSamplingAlert;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
@@ -64,7 +65,10 @@ final class MailHistoryAudit
             }
 
             $payload = $message->payload;
-            if ($message->kind === 'report_reminder') {
+            if ($message->kind === FacebookSamplingAlert::KIND && isset($payload['facebook_sampling_context']['pause_id'])) {
+                $audit['source'] = 'automatic';
+                $audit['source_detail'] = FacebookSamplingAlert::KIND;
+            } elseif ($message->kind === 'report_reminder') {
                 $context = $payload['reminder_context'] ?? [];
                 $date = $context['report_date'] ?? null;
                 $cutoff = $context['cutoff_at'] ?? null;

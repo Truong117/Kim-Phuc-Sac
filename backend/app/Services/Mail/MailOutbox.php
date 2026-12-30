@@ -9,6 +9,7 @@ use App\Models\OrganizationMembership;
 use App\Models\User;
 use App\Services\AI\AiCostAlertMailGuard;
 use App\Services\AI\ReportAutomationMailGuard;
+use App\Services\Social\Analytics\FacebookSamplingAlert;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -55,13 +56,20 @@ class MailOutbox
         return $this->queueMessage($actor, $recipientId, $requestKey, DailyReportReminderTests::KIND, $subject, $body, reminderContext: $context);
     }
 
-    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null, ?array $reminderContext = null): MailMessage
+    /** The admin's own mail identity authorizes this automatic notification. */
+    public function queueFacebookSamplingAlert(User $admin, string $requestKey, string $body, array $context): MailMessage
+    {
+        return $this->queueMessage($admin, (int) $admin->id, $requestKey, FacebookSamplingAlert::KIND,
+            '[KPS] Tạm dừng lấy mẫu Facebook', $body, facebookContext: $context);
+    }
+
+    private function queueMessage(User $actor, int $recipientId, string $requestKey, string $kind, ?string $subject = null, ?string $body = null, ?array $context = null, ?array $alertContext = null, ?array $reminderContext = null, ?array $facebookContext = null): MailMessage
     {
         $membership = $this->access->require($actor);
         $this->configuration->requireReady();
         abort_unless(config('kps_mail.send_enabled'), 503, 'KPS_MAIL_SEND_DISABLED');
 
-        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context, $alertContext, $reminderContext): MailMessage {
+        return DB::transaction(function () use ($actor, $recipientId, $requestKey, $membership, $kind, $subject, $body, $context, $alertContext, $reminderContext, $facebookContext): MailMessage {
             Organization::query()->whereKey($membership->organization_id)->lockForUpdate()->firstOrFail();
             $existing = MailMessage::query()->where('organization_id', $membership->organization_id)->where('request_key', $requestKey)->first();
             if ($existing !== null) {
@@ -71,6 +79,7 @@ class MailOutbox
                     abort_unless(($existing->payload['report_context'] ?? null) === $context, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                     abort_unless(($existing->payload['ai_cost_alert_context'] ?? null) === $alertContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                     abort_unless(($existing->payload['reminder_context'] ?? null) === $reminderContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
+                    abort_unless(($existing->payload['facebook_sampling_context'] ?? null) === $facebookContext, 409, 'MAIL_REQUEST_CONTEXT_CHANGED');
                 }
 
                 return $existing;
@@ -87,7 +96,8 @@ class MailOutbox
                 'organization_id' => $membership->organization_id, 'connection_id' => $connection->id, 'created_by' => $actor->id,
                 'recipient_user_id' => $recipientId, 'request_key' => $requestKey, 'kind' => $kind, 'provider' => $connection->provider,
                 'connection_revision' => $connection->revision, 'status' => 'queued', 'available_at' => now(),
-                'payload' => [...($reminderContext === null ? [] : ['reminder_context' => $reminderContext]), ...($alertContext === null ? [] : ['ai_cost_alert_context' => $alertContext]), ...($kind !== 'test' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
+                'payload' => [...($facebookContext === null ? [] : ['facebook_sampling_context' => $facebookContext]),
+                    ...($reminderContext === null ? [] : ['reminder_context' => $reminderContext]), ...($alertContext === null ? [] : ['ai_cost_alert_context' => $alertContext]), ...($kind !== 'test' ? ['layout' => MailPresentation::LAYOUT] : []), ...($context === null ? [] : ['report_context' => $context]), 'to' => $recipient->email, 'from_name' => $this->configuration->fromName(),
                     'subject' => $kind === 'test' ? '[KPS] Kiểm tra kết nối gửi mail' : $subject,
                     'text' => $kind === 'test' ? 'Chào '.$recipient->name.",\n\nĐây là thư kiểm tra kết nối gửi mail từ hệ thống KPS.\n\n".$this->configuration->fromName() : $body],
             ]);
@@ -138,6 +148,9 @@ class MailOutbox
             return;
         }
         try {
+            if ($message->kind === FacebookSamplingAlert::KIND) {
+                app(FacebookSamplingAlert::class)->authorize($message);
+            }
             app(DailyReportReminderGuard::class)->authorize($message);
             if (! app(PersonalReportMailGuard::class)->canProcess($message)) {
                 $message->fill(['status' => 'queued', 'started_at' => null, 'attempts' => $message->attempts - 1])->save();
@@ -174,6 +187,9 @@ class MailOutbox
             $receipt = $transport->send($connection, new OutboundMail($message->id, $connection->email, $payload['from_name'] ?? $this->configuration->fromName(), $payload['to'], $payload['subject'], $payload['text'],
                 ($payload['layout'] ?? null) === MailPresentation::LAYOUT ? MailPresentation::render($payload['text']) : null,
                 function () use ($message): void {
+                    if ($message->kind === FacebookSamplingAlert::KIND) {
+                        app(FacebookSamplingAlert::class)->authorize($message);
+                    }
                     if (in_array($message->kind, [DailyReportReminders::KIND, DailyReportReminderTests::KIND], true)) {
                         app(DailyReportReminderGuard::class)->authorize($message);
                     }

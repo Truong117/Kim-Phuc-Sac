@@ -3281,7 +3281,7 @@
     "historyDescription": "20 yêu cầu đã tạo gần nhất · 5 thư mỗi trang · Giờ Việt Nam (UTC+7).",
     "audit": {
       "sources": { "automatic": "Tự động", "manual": "Thủ công", "requested": "Hệ thống theo yêu cầu", "unknown": "Chưa rõ nguồn lệnh" },
-      "details": { "company_report": "Báo cáo toàn công ty", "personal_weekly_report": "Báo cáo tuần cá nhân", "report_reminder": "Nhắc báo cáo ngày", "reminder_test": "Gửi thử nhắc báo cáo", "ai_cost_alert": "Cảnh báo chi phí AI", "verification": "Xác nhận email nhận báo cáo", "connection_test": "Thử kết nối Gmail", "compose": "Soạn mail nội bộ", "unknown": "Chưa có thông tin" },
+      "details": { "company_report": "Báo cáo toàn công ty", "personal_weekly_report": "Báo cáo tuần cá nhân", "report_reminder": "Nhắc báo cáo ngày", "reminder_test": "Gửi thử nhắc báo cáo", "ai_cost_alert": "Cảnh báo chi phí AI", "facebook_sampling_alert": "Cảnh báo theo dõi Facebook", "verification": "Xác nhận email nhận báo cáo", "connection_test": "Thử kết nối Gmail", "compose": "Soạn mail nội bộ", "unknown": "Chưa có thông tin" },
       "actorLabels": { "automatic": "Tài khoản chạy tự động", "manual": "Người tạo lệnh", "requested": "Tài khoản hệ thống", "unknown": "Tài khoản ghi nhận" },
       "periodKinds": { "daily": "Ngày", "weekly": "Tuần" },
       "attributionNote": "Tên tài khoản chạy tự động không có nghĩa người đó đã bấm gửi. Lịch sử chỉ gồm yêu cầu đã tạo, không gồm kỳ bỏ qua trước khi tạo thư.",
@@ -3757,7 +3757,7 @@
       "actualTime": "Lịch là thời điểm dự kiến. Nếu backend ngủ hoặc hàng đợi bận, số liệu được ghi theo thời điểm lấy thực tế; trễ hơn 30 phút được đánh dấu. Không tái tạo số liệu cho các thời điểm đã bỏ lỡ.",
       "help": {
         "blocked": "Người quản trị cần kiểm tra kết nối Page và quyền của tài khoản đã kết nối.",
-        "paused": "Lịch tạm dừng sau lỗi quyền, giới hạn hoặc nhiều lần thất bại. Kiểm tra nguyên nhân rồi đồng bộ thủ công; hoàn tất thành công sẽ cho phép lịch tiếp tục.",
+        "paused": "Khi đồng bộ thành công, KPS sẽ tự bật lại lịch lấy mẫu của Page.",
         "overdue": "Bài đến hạn chưa có mẫu mới. Kiểm tra worker, hàng đợi và thời điểm bộ điều phối hoạt động gần nhất.",
         "unconfirmed": "Chưa có lượt kiểm tra tự động hoặc đã quá lịch kiểm tra hơn 10 phút. Backend có thể đang ngủ hoặc lịch chưa được khởi động; trạng thái này không xác nhận tác vụ đang chạy."
       }
@@ -3780,6 +3780,28 @@
     "owner": "Người phụ trách: {name}",
     "lastSync": "Lấy mẫu gần nhất: {at}",
     "sync": "Đồng bộ Page",
+    "recoverSync": "Khôi phục đồng bộ",
+    "recovery": {
+      "paused": "Lịch lấy mẫu đang tạm dừng.",
+      "failures": "Lịch lấy mẫu tạm dừng sau {count} lần lỗi liên tiếp.",
+      "auto": "KPS sẽ thử khôi phục từ {at} (giờ Việt Nam).",
+      "attempts": "Đã thử tự động {count}/{limit} lần.",
+      "exhausted": "Đã hết {limit} lượt tự khôi phục. Hãy kiểm tra Page trước khi thử lại thủ công.",
+      "cooldown": "Bạn có thể khôi phục thủ công từ {at} (giờ Việt Nam).",
+      "conflict": "Chưa thể đồng bộ Page lúc này. Hãy kiểm tra thời điểm có thể thử lại.",
+      "reasons": {
+        "rate": "Facebook đang giới hạn số lượt truy cập API.",
+        "connection": "Facebook yêu cầu kết nối lại Page.",
+        "permission": "Facebook không cho phép đọc dữ liệu hoặc nội dung không còn khả dụng. Hãy kiểm tra quyền truy cập Page.",
+        "provider": "KPS tạm thời không nhận được phản hồi hợp lệ từ Facebook.",
+        "access": "Quyền truy cập Page đã thay đổi. Hãy kiểm tra tài khoản và phân công.",
+        "limit": "Đợt đồng bộ đã đạt giới hạn xử lý. Hãy liên hệ quản trị viên để kiểm tra.",
+        "cursor": "Facebook không trả về trang dữ liệu tiếp theo.",
+        "worker": "Tác vụ đồng bộ bị gián đoạn.",
+        "disabled": "Lịch lấy mẫu tự động đã tắt.",
+        "unknown": "KPS chưa xác định được nguyên nhân. Hãy liên hệ quản trị viên để kiểm tra."
+      }
+    },
     "syncPending": "Đang đồng bộ…",
     "syncComplete": "Đã hoàn tất đợt đồng bộ. Số liệu đã lưu được hiển thị bên dưới.",
     "syncScope": "Phạm vi thu thập: {from}–{to} (90 ngày), độc lập với bộ lọc bên trên.",
@@ -3840,7 +3862,7 @@
     "connectionNeeded": "Kết nối Page chưa sẵn sàng. Cần người quản lý kiểm tra token và quyền truy cập.",
     "coverage": "Kỳ đang chọn: {published} bài đăng đã tải; {observed} bài có số liệu quan sát trong kỳ.",
     "cataloguePending": "Danh mục thu thập 90 ngày chưa tải hết. Số bài trong kỳ đang chọn chưa được xác nhận là đầy đủ.",
-    "syncFailed": "Lần đồng bộ chưa hoàn tất. Kiểm tra kết nối và thử lại; dữ liệu đã lưu vẫn được giữ.",
+    "syncFailed": "Lần đồng bộ chưa hoàn tất. Dữ liệu đã lưu vẫn được giữ.",
     "interrupted": "Tác vụ có thể đã gián đoạn. Tải lại trạng thái; nếu vẫn không tiến triển, hãy thử lại thao tác.",
     "dataPolicy": "— là thiếu dữ liệu. Mức tăng chỉ phản ánh khoảng quan sát; không cộng số lũy kế của các ngày và chưa tách tự nhiên/quảng cáo.",
     "tabs": {
