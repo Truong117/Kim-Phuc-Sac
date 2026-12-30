@@ -12,12 +12,16 @@ use App\Services\AI\WorkReportAnalysisService;
 use App\Services\AI\WorkReportSnapshot;
 use App\Services\Social\FacebookPostTracking;
 use App\Services\Social\FacebookReference;
+use App\Services\Social\ReportLinkCheck;
 use App\Services\Social\SocialMetricsRead;
 use App\Services\Social\SocialMetricsSync;
 use Database\Seeders\AuthorizationSeeder;
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -255,6 +259,57 @@ class SocialMetricsTest extends TestCase
         $this->postJson('/api/reports/check-links', ['urls' => ['https://facebook.com/reel/999']])
             ->assertOk()->assertJsonPath('data.0.status', 'identified');
         $this->getJson('/api/integrations')->assertForbidden();
+    }
+
+    public function test_link_check_skips_database_lookups_when_no_links_require_catalogue_matching(): void
+    {
+        $checker = app(ReportLinkCheck::class);
+        $other = 'https://example.com/evidence';
+        $page = 'https://facebook.com/kps';
+        $post = 'https://facebook.com/reel/555';
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $this->assertSame([
+                ['url' => $other, 'status' => 'unsupported'],
+                ['url' => $page, 'status' => 'unverified', 'canonical_url' => $page],
+            ], $checker->check($this->admin, [$other, $page]));
+            config(['social_metrics.enabled' => false]);
+            $this->assertSame([['url' => $post, 'status' => 'unverified']], $checker->check($this->admin, [$post]));
+            $this->assertSame([], DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_link_check_reuses_catalogue_filled_during_lock_acquisition_and_preserves_row_order(): void
+    {
+        $this->connect();
+        Event::listen(CacheMissed::class, static function (CacheMissed $event): void {
+            if (str_starts_with($event->key, 'facebook-catalog:v1:')) {
+                Cache::put($event->key, [['id' => '100_777', 'permalink_url' => 'https://facebook.com/kps/posts/777']], 120);
+            }
+        });
+        $urls = ['https://example.com/file', 'https://facebook.com/reel/777', 'https://facebook.com/reel/555', 'https://facebook.com/reel/777'];
+        $rows = $this->postJson('/api/reports/check-links', ['urls' => $urls])->assertOk()->json('data');
+        $this->assertSame($urls, array_column($rows, 'url'));
+        $this->assertSame(['unsupported', 'matched', 'identified', 'matched'], array_column($rows, 'status'));
+        $this->assertSame('KPS Page', $rows[1]['page_name']);
+        $this->assertSame($rows[1], $rows[3]);
+        $this->assertSame('SOCIAL_POST_NOT_MATCHED', $rows[2]['reason_code']);
+        $this->assertSame(1, $rows[2]['progress']['catalogue_posts']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/published_posts'));
+    }
+
+    public function test_link_check_discards_matches_when_the_connection_changes_during_fetch(): void
+    {
+        $this->connect();
+        $this->interrupt = 'disconnect';
+        $this->postJson('/api/reports/check-links', ['urls' => ['https://facebook.com/reel/555']])
+            ->assertOk()->assertJsonPath('data.0.status', 'identified')
+            ->assertJsonPath('data.0.reason_code', 'SOCIAL_CONNECTION_UNAVAILABLE')
+            ->assertJsonMissingPath('data.0.page_name');
     }
 
     public function test_share_and_original_match_one_post_and_preserve_original_report_hash_scope(): void

@@ -78,11 +78,6 @@ export default function AnalyticsDataStatus({
             {t("cataloguePending")}
           </p>
         )}
-        {data.sync.error_code && (
-          <p className="text-error-600 dark:text-error-400">
-            {t("syncFailed")}
-          </p>
-        )}
         {data.sync.interrupted && (
           <p className="text-warning-700 dark:text-warning-400">
             {t("interrupted")}

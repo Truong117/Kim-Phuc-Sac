@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type {
   FacebookAnalyticsPost,
+  FacebookSamplingHealth,
   FacebookPostTracking,
   FacebookMonthlyReportData,
 } from "../src/types/facebookAnalytics";
@@ -13,7 +14,9 @@ async function setup(
     syncCycle?: boolean;
     skipped?: boolean;
     tracking?: FacebookPostTracking;
-    sampling?: "waiting" | "overdue" | "off";
+    sampling?: FacebookSamplingHealth["status"];
+    incident?: Partial<FacebookSamplingHealth>;
+    syncError?: string;
     sources?: boolean;
     milestones?: boolean;
     age?: boolean;
@@ -433,6 +436,7 @@ async function setup(
       const isSecond = path.endsWith("/2");
       if (options.syncCycle && sync) syncReads++;
       const cycleDone = syncReads >= 2;
+      const affected = !isSecond && !sync;
       return route.fulfill({
         json: {
           data: {
@@ -441,7 +445,7 @@ async function setup(
             from_date: url.searchParams.get("from_date"),
             to_date: url.searchParams.get("to_date"),
             connection_status: "connected",
-            principal_available: true,
+            principal_available: !(affected && options.sampling === "blocked"),
             can_manage: !options.assigned,
             tracking: isSecond ? undefined : options.tracking,
             ai_enabled: true,
@@ -450,7 +454,11 @@ async function setup(
             monthly_reports_enabled: !!options.monthly,
             sync: {
               status:
-                options.syncCycle && sync && !cycleDone ? "queued" : "idle",
+                affected && options.syncError
+                  ? "failed"
+                  : options.syncCycle && sync && !cycleDone
+                    ? "queued"
+                    : "idle",
               interrupted: false,
               sampled_at: sync
                 ? "2026-11-07T03:00:00Z"
@@ -459,7 +467,7 @@ async function setup(
               catalogue_complete: !!(options.syncCycle && sync),
               catalogue_from: "2026-08-10",
               catalogue_to: "2026-11-07",
-              error_code: null,
+              error_code: affected ? (options.syncError ?? null) : null,
               pending_samples: 1,
               catalogue_posts: 2,
               skipped_posts: options.skipped
@@ -490,7 +498,12 @@ async function setup(
             sampling: options.sampling
               ? {
                   enabled: options.sampling !== "off",
-                  status: options.sampling,
+                  status:
+                    affected || !options.incident
+                      ? options.sampling
+                      : options.syncCycle && sync && !cycleDone
+                        ? "queued"
+                        : "waiting",
                   total_posts: 12,
                   due_posts: options.sampling === "overdue" ? 3 : 0,
                   overdue_posts: options.sampling === "overdue" ? 2 : 0,
@@ -499,6 +512,7 @@ async function setup(
                   last_checked_at: "2026-11-07T02:05:00Z",
                   last_sampled_at: "2026-11-07T02:10:00Z",
                   next_check_at: "2026-11-07T14:00:00Z",
+                  ...(affected ? options.incident : {}),
                 }
               : undefined,
             summary: {
@@ -922,6 +936,122 @@ test("overdue sampling opens its explanation and fits a phone viewport", async (
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBeTruthy();
+});
+
+test("paused Page explains the Meta limit and prevents early sync without affecting another Page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requests = await setup(page, {
+    sampling: "paused",
+    syncError: "SOCIAL_RATE_LIMITED",
+    incident: {
+      failures: 3,
+      recovery_attempts: 0,
+      recovery_limit: 2,
+      recovery_at: "2026-11-07T07:00:00Z",
+      retry_after: "2026-11-07T04:00:00Z",
+      next_check_at: null,
+    },
+  });
+  await expect(
+    page.getByText(/3 lần lỗi liên tiếp.*Facebook đang giới hạn/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/thử khôi phục từ 14:00.*0\/2 lần/),
+  ).toBeVisible();
+  await expect(page.getByText(/khôi phục thủ công từ 11:00/)).toBeVisible();
+  const recover = page.getByRole("button", { name: "Khôi phục đồng bộ" });
+  await expect(recover).toBeDisabled();
+  const sync = page.getByRole("button", { name: "Đồng bộ Page", exact: true });
+  await expect(sync).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  await page
+    .getByRole("combobox", { name: "Page đang phân tích" })
+    .selectOption("2");
+  await expect(sync).toBeEnabled();
+  await expect(recover).toHaveCount(0);
+  await expect(page.getByText(/Facebook đang giới hạn/)).toHaveCount(0);
+  expect(requests.filter((r) => r.startsWith("POST "))).toEqual([]);
+});
+
+test("manual recovery refreshes a server cooldown on conflict and never retries the POST", async ({
+  page,
+}) => {
+  const incident: Partial<FacebookSamplingHealth> = {
+    error_code: "SOCIAL_RATE_LIMITED",
+  };
+  await setup(page, { sampling: "paused", incident });
+  const recover = page.getByRole("button", { name: "Khôi phục đồng bộ" });
+  await expect(recover).toBeEnabled();
+  let attempts = 0;
+  await page.route("**/api/social-analytics/facebook/1/sync", (route) => {
+    attempts++;
+    incident.retry_after = "2026-11-07T04:00:00Z";
+    return route.fulfill({ status: 409, json: {} });
+  });
+  await recover.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Chưa thể đồng bộ Page" }),
+  ).toBeVisible();
+  await expect(page.getByText(/khôi phục thủ công từ 11:00/)).toBeVisible();
+  await expect(recover).toBeDisabled();
+  expect(attempts).toBe(1);
+});
+
+test("manual recovery after automatic attempts are exhausted uses the assigned Page sync exactly once", async ({
+  page,
+}) => {
+  const requests = await setup(page, {
+    assigned: true,
+    syncCycle: true,
+    sampling: "paused",
+    incident: {
+      error_code: "SOCIAL_RATE_LIMITED",
+      recovery_attempts: 2,
+      recovery_limit: 2,
+      recovery_at: null,
+      retry_after: "2026-11-07T03:00:00.250Z",
+    },
+  });
+  await expect(page.getByText(/Đã hết 2 lượt tự khôi phục/)).toBeVisible();
+  await page.getByRole("button", { name: "Khôi phục đồng bộ" }).click();
+  await expect(
+    page.getByRole("button", { name: "Đang đồng bộ…" }),
+  ).toBeDisabled();
+  await expect(page.getByText(/Facebook đang giới hạn/)).toHaveCount(0);
+  await expect(page.getByText(/Đã hết 2 lượt tự khôi phục/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Tải lại", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Đồng bộ Page", exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByText(/Đã hết 2 lượt tự khôi phục/)).toHaveCount(0);
+  expect(requests.filter((r) => r.startsWith("POST "))).toEqual([
+    "POST /api/social-analytics/facebook/1/sync",
+  ]);
+});
+
+test("blocked Page cannot recover and never exposes unknown provider text", async ({
+  page,
+}) => {
+  await setup(page, {
+    sampling: "blocked",
+    syncError: "private-provider-details",
+  });
+  await expect(
+    page.getByText(/KPS chưa xác định được nguyên nhân/),
+  ).toBeVisible();
+  await expect(page.getByText(/private-provider-details/)).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Khôi phục đồng bộ" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Đồng bộ Page", exact: true }),
+  ).toBeDisabled();
 });
 
 test("disabled automatic sampling still permits manual sync", async ({

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendFacebookSamplingAlert;
 use App\Jobs\SyncFacebookAnalytics;
 use App\Jobs\SyncSocialMetrics;
 use App\Models\FacebookAnalyticsState;
@@ -71,6 +72,18 @@ class FacebookSamplingScheduleTest extends TestCase
     private function runLast(): void
     {
         Queue::pushed(SyncFacebookAnalytics::class)->last()->handle(app(FacebookAnalyticsSync::class));
+    }
+
+    private function existingPause(string $code = 'SOCIAL_RATE_LIMITED', int $hoursAgo = 24): FacebookAnalyticsState
+    {
+        $failed = now()->subHours($hoursAgo);
+        $state = $this->state();
+        $state->update(['updated_at' => $failed, 'status' => 'failed', 'error_code' => $code,
+            'sampling_schedule' => ['binding' => '1:1:'.$this->admin->id, 'paused' => true, 'failures' => 3,
+                'retry_after' => $failed->copy()->addHour()->toIso8601String()],
+            'sampling_next_check_at' => now()]);
+
+        return $state;
     }
 
     private function read()
@@ -175,6 +188,209 @@ class FacebookSamplingScheduleTest extends TestCase
         $dispatcher->dispatch();
         $this->assertDatabaseHas('facebook_analytics_states', ['status' => 'failed', 'error_code' => 'FACEBOOK_ANALYTICS_JOB_FAILED']);
         $this->assertSame(1, FacebookAnalyticsState::query()->firstOrFail()->sampling_schedule['failures']);
+        Http::assertNothingSent();
+    }
+
+    public function test_staggered_starts_survive_a_sleeping_worker_and_never_delay_manual_sync(): void
+    {
+        for ($id = 101; $id <= 105; $id++) {
+            $entry = $this->entry->replicate();
+            $entry->url_hash = hash('sha256', 'page-'.$id);
+            $entry->save();
+            $this->connection->replicate()->fill(['integration_entry_id' => $entry->id, 'page_id' => (string) $id])->save();
+        }
+        Http::fake(['*' => Http::response(['data' => []])]);
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        $this->assertSame(5, $dispatcher->dispatch());
+        $jobs = Queue::pushed(SyncFacebookAnalytics::class)->values();
+        $this->assertNull($jobs[0]->delay);
+        foreach ([1, 2, 3, 4] as $index) {
+            $this->assertTrue($jobs[$index]->delay->eq(now()->addMinutes($index)));
+        }
+        $this->travel(4)->minutes();
+        $sync = app(FacebookAnalyticsSync::class);
+        $jobs[0]->handle($sync);
+        $jobs[1]->handle($sync);
+        Http::assertSentCount(1);
+        $deferred = Queue::pushed(SyncFacebookAnalytics::class)->last();
+        $this->assertSame($jobs[1]->runId, $deferred->runId);
+        $this->assertTrue($deferred->delay->eq(now()->addMinute()));
+        $this->assertTrue($sync->enqueue($this->entry->id, $this->admin->id));
+        $this->assertNull(Queue::pushed(SyncFacebookAnalytics::class)->last()->delay);
+        $this->runLast();
+        Http::assertSentCount(2);
+        $this->travel(1)->minute();
+        $deferred->handle($sync);
+        Http::assertSentCount(3);
+        $this->assertSame(1, $dispatcher->dispatch());
+    }
+
+    public function test_legacy_rate_limit_recovers_with_a_real_scheduled_cycle_and_clears_incident_only_on_success(): void
+    {
+        $state = $this->existingPause();
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        Http::fake(['*' => Http::response(['data' => []])]);
+        $this->assertSame(1, $dispatcher->dispatch());
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->assertSame('scheduled', $state->refresh()->counts['mode']);
+        $this->assertTrue($state->sampling_schedule['paused']);
+        $this->assertSame(0, $state->sampling_schedule['recovery_attempts']);
+        $this->read()->assertOk()->assertJsonPath('data.sampling.status', 'queued')
+            ->assertJsonPath('data.sampling.error_code', null)->assertDontSee($state->sampling_schedule['pause_id']);
+        $this->runLast();
+        Http::assertSentCount(1);
+        $this->assertFalse($state->refresh()->sampling_schedule['paused']);
+        $this->assertArrayNotHasKey('pause_id', $state->sampling_schedule);
+        $this->assertSame(0, $state->sampling_schedule['failures']);
+        $this->assertDatabaseCount('facebook_analytics_samples', 0);
+        $this->assertSame(0, $dispatcher->dispatch());
+    }
+
+    public function test_rate_limit_backoff_allows_two_spaced_recoveries_without_alert_spam_or_manual_bypass(): void
+    {
+        config(['kps_mail.enabled' => true, 'kps_mail.send_enabled' => true, 'kps_mail.test_recipients' => ['admin@kps.vn']]);
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        Http::fake(['*' => Http::response(['error' => ['code' => 4]], 429)]);
+        for ($i = 1; $i <= 3; $i++) {
+            if ($i > 1) {
+                $this->travel(1)->hour();
+            }
+            $this->assertSame(1, $dispatcher->dispatch());
+            $this->runLast();
+        }
+        $this->read()->assertOk()->assertJsonPath('data.sampling.status', 'paused')
+            ->assertJsonPath('data.sampling.recovery_at', now()->addHours(6)->toIso8601String())
+            ->assertJsonPath('data.sampling.retry_after', now()->addHour()->toIso8601String())
+            ->assertJsonPath('data.sampling.recovery_attempts', 0)->assertJsonPath('data.sampling.recovery_limit', 2);
+        $manual = '/api/social-analytics/facebook/'.$this->entry->id.'/sync';
+        $this->postJson($manual)->assertConflict();
+        foreach ([1 => 6, 2 => 12] as $attempt => $hours) {
+            $this->travel($hours * 60 - 1)->minutes();
+            $this->assertSame(0, $dispatcher->dispatch());
+            $this->travel(1)->minute();
+            $this->assertSame(1, $dispatcher->dispatch());
+            $this->runLast();
+            $this->assertSame($attempt, $this->state()->sampling_schedule['recovery_attempts']);
+        }
+        $this->travel(2)->days();
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->read()->assertJsonPath('data.sampling.status', 'paused')
+            ->assertJsonPath('data.sampling.recovery_at', null)->assertJsonPath('data.sampling.retry_after', null);
+        $this->postJson($manual)->assertAccepted();
+        $this->runLast();
+        $this->postJson($manual)->assertConflict();
+        $this->travel(24)->hours();
+        $this->assertSame(0, $dispatcher->dispatch());
+        Queue::assertPushed(SendFacebookSamplingAlert::class, 1);
+        Http::assertSentCount(6);
+    }
+
+    public function test_a_recovery_with_multiple_batches_consumes_one_attempt_and_waits_for_the_final_result(): void
+    {
+        config(['facebook_analytics.samples_per_job' => 1]);
+        $state = $this->existingPause();
+        $this->analyticsPost(1, '2026-11-08 08:00');
+        $this->analyticsPost(2, '2026-11-08 09:00');
+        Http::fake(fn ($r) => str_contains($r->url(), 'published_posts')
+            ? Http::response(['data' => []]) : Http::response(['summary' => ['total_count' => 5]]));
+        app(FacebookSamplingDispatcher::class)->dispatch();
+        $this->runLast();
+        $this->assertSame('queued', $state->refresh()->status);
+        $this->assertTrue($state->sampling_schedule['paused']);
+        $this->assertSame(1, $state->sampling_schedule['recovery_attempts']);
+        $this->assertDatabaseCount('facebook_analytics_samples', 1);
+        $this->travel(5)->seconds();
+        $this->runLast();
+        $this->assertSame('idle', $state->refresh()->status);
+        $this->assertFalse($state->sampling_schedule['paused']);
+        $this->assertDatabaseCount('facebook_analytics_samples', 2);
+        Queue::assertPushed(SyncFacebookAnalytics::class, 2);
+    }
+
+    public function test_old_pauses_obey_remaining_delay_and_an_access_error_ends_automatic_recovery(): void
+    {
+        $state = $this->existingPause(hoursAgo: 2);
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        Http::fake(['*' => Http::response(['error' => ['code' => 10]], 403)]);
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->assertTrue($state->refresh()->sampling_next_check_at->eq(now()->addHours(4)));
+        $this->travel(4)->hours();
+        $this->assertSame(1, $dispatcher->dispatch());
+        $this->runLast();
+        $this->assertNull($state->refresh()->sampling_schedule['recovery_at']);
+        $this->assertSame('SOCIAL_PERMISSION_OR_OBJECT_UNAVAILABLE', $state->error_code);
+        $this->travel(1)->day();
+        $this->assertSame(0, $dispatcher->dispatch());
+        Http::assertSentCount(1);
+    }
+
+    public function test_disabling_before_a_recovery_starts_consumes_no_attempt_and_does_not_strand_the_page(): void
+    {
+        $state = $this->existingPause();
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        $this->assertSame(1, $dispatcher->dispatch());
+        config(['facebook_analytics.auto_sample_enabled' => false]);
+        $this->runLast();
+        Http::assertNothingSent();
+        $this->assertSame(0, $state->refresh()->sampling_schedule['recovery_attempts']);
+        config(['facebook_analytics.auto_sample_enabled' => true]);
+        $this->travel(15)->minutes();
+        $this->assertSame(1, $dispatcher->dispatch());
+        Http::fake(['*' => Http::response(['data' => []])]);
+        $this->runLast();
+        $this->assertFalse($state->refresh()->sampling_schedule['paused']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_dispatcher_does_not_put_a_correlated_subquery_in_the_order_by_on_tidb(): void
+    {
+        // SQLite accepts ORDER BY EXISTS referencing the outer alias; TiDB rejects it with 1054.
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        foreach ([true, false] as $enabled) {
+            config(['facebook_analytics.milestones_enabled' => $enabled]);
+            $queries = DB::pretend(fn () => $dispatcher->dispatch());
+            $this->assertCount(1, $queries);
+            $sql = strtolower(str_replace(['"', '`'], '', $queries[0]['query']));
+            $this->assertStringNotContainsString('order by exists', $sql);
+            if ($enabled) {
+                $this->assertStringContainsString('as milestone_due', $sql);
+                $this->assertStringContainsString('order by milestone_due desc, s.sampling_next_check_at asc, c.id asc', $sql);
+            } else {
+                $this->assertStringNotContainsString('milestone_due', $sql);
+                $this->assertStringContainsString('order by s.sampling_next_check_at asc, c.id asc', $sql);
+            }
+        }
+    }
+
+    public function test_urgent_milestone_goes_before_an_ordinary_catalogue_even_if_its_next_check_is_later(): void
+    {
+        config(['facebook_analytics.milestones_enabled' => true]);
+        $this->analyticsPost(1, '2026-11-08 09:34', '2026-11-09 09:10');
+        $this->state()->update(['sampling_next_check_at' => now()->addHours(2)]);
+        $entry = $this->entry->replicate();
+        $entry->url_hash = hash('sha256', 'later');
+        $entry->save();
+        $this->connection->replicate()->fill(['integration_entry_id' => $entry->id, 'page_id' => '104'])->save();
+        $this->assertSame(2, app(FacebookSamplingDispatcher::class)->dispatch());
+        $first = Queue::pushed(SyncFacebookAnalytics::class)->first();
+        $this->assertSame($this->entry->id, $first->entryId);
+        $this->assertNull($first->delay);
+    }
+
+    public function test_legacy_permission_pause_is_not_probed_and_a_dead_recovery_is_fenced(): void
+    {
+        $state = $this->existingPause('SOCIAL_PERMISSION_OR_OBJECT_UNAVAILABLE');
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->travel(1)->day();
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->existingPause();
+        $this->assertSame(1, $dispatcher->dispatch());
+        $this->travel(10)->minutes();
+        $this->assertSame(0, $dispatcher->dispatch());
+        $this->assertSame('FACEBOOK_ANALYTICS_JOB_FAILED', $state->refresh()->error_code);
+        $this->assertTrue($state->sampling_schedule['paused']);
+        $this->runLast();
         Http::assertNothingSent();
     }
 
