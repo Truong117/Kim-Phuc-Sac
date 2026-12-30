@@ -42,16 +42,20 @@ class FacebookSamplingDispatcher
                     });
                 }
             })
-            // Short D1/D3/D7 windows take precedence over discovery-only cycles.
-            ->when($due !== null, fn ($q) => $q->orderByRaw('EXISTS ('.$due->toSql().') DESC', $due->getBindings()))
+            ->select('c.id')
+            // TiDB cannot resolve c.organization_id inside a correlated ORDER BY EXISTS.
+            // Project the D1/D3/D7 priority first, then sort on its alias.
+            ->when($due !== null, fn ($q) => $q
+                ->selectRaw('EXISTS ('.$due->toSql().') AS milestone_due', $due->getBindings())
+                ->orderByDesc('milestone_due'))
             ->orderBy('s.sampling_next_check_at')->orderBy('c.id')->limit(20);
         $ids = config('facebook_analytics.auto_sample_entry_ids', []);
         if ($ids !== []) {
             $query->whereIn('e.id', $ids);
         }
         $sent = 0;
-        foreach ($query->pluck('c.id') as $id) {
-            $connection = SocialConnection::query()->find($id);
+        foreach ($query->get() as $candidate) {
+            $connection = SocialConnection::query()->find($candidate->id);
             if ($connection !== null && app(FacebookAnalyticsSync::class)->enqueue((int) $connection->integration_entry_id, (int) $connection->connected_by, true, $sent * self::START_INTERVAL_SECONDS)) {
                 $sent++;
                 if ($sent >= self::STARTS_PER_TICK) {

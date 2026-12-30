@@ -342,6 +342,26 @@ class FacebookSamplingScheduleTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_dispatcher_does_not_put_a_correlated_subquery_in_the_order_by_on_tidb(): void
+    {
+        // SQLite accepts ORDER BY EXISTS referencing the outer alias; TiDB rejects it with 1054.
+        $dispatcher = app(FacebookSamplingDispatcher::class);
+        foreach ([true, false] as $enabled) {
+            config(['facebook_analytics.milestones_enabled' => $enabled]);
+            $queries = DB::pretend(fn () => $dispatcher->dispatch());
+            $this->assertCount(1, $queries);
+            $sql = strtolower(str_replace(['"', '`'], '', $queries[0]['query']));
+            $this->assertStringNotContainsString('order by exists', $sql);
+            if ($enabled) {
+                $this->assertStringContainsString('as milestone_due', $sql);
+                $this->assertStringContainsString('order by milestone_due desc, s.sampling_next_check_at asc, c.id asc', $sql);
+            } else {
+                $this->assertStringNotContainsString('milestone_due', $sql);
+                $this->assertStringContainsString('order by s.sampling_next_check_at asc, c.id asc', $sql);
+            }
+        }
+    }
+
     public function test_urgent_milestone_goes_before_an_ordinary_catalogue_even_if_its_next_check_is_later(): void
     {
         config(['facebook_analytics.milestones_enabled' => true]);
