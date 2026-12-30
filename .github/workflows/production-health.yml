@@ -1,11 +1,12 @@
 name: Production health
+run-name: Production health · ${{ github.event_name }}
 
 on:
   schedule:
-    - cron: "*/10 7-21 * * *"
-      timezone: "Asia/Ho_Chi_Minh"
-    - cron: "0 22 * * *"
-      timezone: "Asia/Ho_Chi_Minh"
+    # GitHub cron in UTC. Vietnam is UTC+7 year-round, including the final 22:00 slot.
+    - cron: "*/10 0-14 * * *"
+    - cron: "0 15 * * *"
+  workflow_dispatch:
 
 permissions: {}
 concurrency: production-health
@@ -20,20 +21,27 @@ jobs:
         shell: bash
         run: |
           node --input-type=module <<'NODE'
-          // Scheduled jobs can start late. Check the actual local time before sending.
-          const now = new Date().toLocaleTimeString("en-GB", {
+          // Guard actual start time for delayed, re-run and manual jobs alike.
+          const started = new Date();
+          const now = started.toLocaleTimeString("en-GB", {
             timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
           });
+          const label = `KPS-Production-Health/${process.env.GITHUB_RUN_ID}`;
+          console.log(`${label} trigger=${process.env.GITHUB_EVENT_NAME} start=${now} Asia/Ho_Chi_Minh`);
           if (now < "07:00" || now > "22:00") {
-            console.log("Outside production hours, skipping check.");
+            console.log("result=skipped reason=outside_hours");
           } else {
             const response = await fetch("https://kim-phuc-sac.onrender.com/api/health", {
-              method: "GET", redirect: "error", signal: AbortSignal.timeout(90_000),
+              method: "GET",
+              headers: { "User-Agent": label },
+              redirect: "error",
+              signal: AbortSignal.timeout(90_000),
             });
             if (response.status !== 200) throw new Error("Health HTTP " + response.status);
             const body = await response.json();
             if (body?.status !== "ok" || body?.service !== "kps-backend") {
               throw new Error("Unexpected KPS health response");
             }
+            console.log(`result=ok status=${response.status} elapsed_ms=${Date.now() - started.getTime()}`);
           }
           NODE
