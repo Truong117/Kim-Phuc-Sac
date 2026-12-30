@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GiftIcon } from "@/icons";
-import type { useChristmasCampaign } from "@/hooks/useChristmasCampaign";
+import type { useGreetingCampaign } from "@/hooks/useGreetingCampaign";
 
 export type ChristmasProps = {
-  campaign: ReturnType<typeof useChristmasCampaign>;
+  campaign: ReturnType<typeof useGreetingCampaign>;
 };
 
 export default function ChristmasGiftButton({ campaign }: ChristmasProps) {

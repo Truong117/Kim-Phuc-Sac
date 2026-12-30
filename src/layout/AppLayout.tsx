@@ -3,9 +3,11 @@ import NotificationProvider from "@/context/NotificationProvider";
 import { cn } from "@/utils";
 import { Outlet } from "react-router";
 import AppHeader from "./AppHeader";
-import { useChristmasCampaign } from "@/hooks/useChristmasCampaign";
+import { useGreetingCampaign } from "@/hooks/useGreetingCampaign";
 import ChristmasGiftButton from "@/components/christmas/ChristmasGiftButton";
 import ChristmasGreeting from "@/components/christmas/ChristmasGreeting";
+import NewYearGiftButton from "@/components/newyear/NewYearGiftButton";
+import NewYearGreeting from "@/components/newyear/NewYearGreeting";
 import KpsChatBubble from "@/components/chat/KpsChatBubble";
 import type { WorkspaceId } from "@/types/workspace";
 import SpaSidebar from "@/features/spa/components/SpaSidebar";
@@ -23,15 +25,18 @@ const LayoutContent = ({
   children,
 }: LayoutProps) => {
   const { isExpanded, isHovered, isMobileOpen } = useSidebar();
-  const christmas = useChristmasCampaign();
+  const campaign = useGreetingCampaign();
   const supported = typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
-  const gift = supported && christmas.active && <ChristmasGiftButton campaign={christmas} />;
+  const christmas = campaign.name === "christmas";
+  const gift = supported && campaign.active && (
+    christmas ? <ChristmasGiftButton campaign={campaign} /> : <NewYearGiftButton campaign={campaign} />
+  );
 
   return (
     <div
       className={cn(
         "min-h-screen xl:flex",
-        gift && "christmas-season",
+        gift && christmas && "christmas-season",
         workspace === "spa" && "bg-gray-50 dark:bg-gray-950",
       )}
     >
@@ -55,7 +60,11 @@ const LayoutContent = ({
           {workspace === "internal" && <KpsChatBubble />}
         </main>
       </div>
-      {supported && christmas.visible && <ChristmasGreeting campaign={christmas} />}
+      {supported && campaign.visible && (
+        christmas ? <ChristmasGreeting campaign={campaign} /> : (
+          <NewYearGreeting campaign={campaign} index={campaign.index} />
+        )
+      )}
     </div>
   );
 };
