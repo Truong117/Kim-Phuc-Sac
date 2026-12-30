@@ -4,19 +4,18 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAuthorization } from "@/hooks/useAuthorization";
 import { useModal } from "@/hooks/useModal";
 import {
-  christmasEnd,
-  christmasSession,
-  christmasStart,
-  isChristmasActive,
-} from "@/utils/christmasCampaign";
+  activeCampaign,
+  greetingSession,
+  nextBoundary,
+} from "@/utils/greetingCampaign";
 
 function watchDates(notify: () => void) {
   let timer: number;
   function schedule() {
     window.clearTimeout(timer);
     const now = Date.now();
-    const boundary = now < christmasStart ? christmasStart : christmasEnd;
-    if (now < boundary) {
+    const boundary = nextBoundary(now);
+    if (boundary != null && now < boundary) {
       timer = window.setTimeout(
         refresh,
         Math.min(boundary - now, 2_147_483_647),
@@ -38,7 +37,7 @@ function watchDates(notify: () => void) {
 }
 
 const inactive = () => "expired";
-const readEvent = "kps:christmas-read";
+const readEvent = "kps:greeting-read";
 
 function watchSession(notify: () => void) {
   window.addEventListener("storage", notify);
@@ -49,17 +48,17 @@ function watchSession(notify: () => void) {
   };
 }
 
-export function useChristmasCampaign() {
+export function useGreetingCampaign() {
   const { currentUser } = useAuth();
   const { workspaces } = useAuthorization();
   const { pathname } = useLocation();
   const atHome = workspaces.some((workspace) => workspace.home === pathname);
   const { isOpen, openModal, closeModal } = useModal();
-  const withinDates = useSyncExternalStore(watchDates, isChristmasActive);
+  const campaign = useSyncExternalStore(watchDates, activeCampaign);
   const userId = currentUser?.id;
   const session = useMemo(
-    () => (withinDates && userId != null ? christmasSession(userId) : null),
-    [withinDates, userId],
+    () => (campaign && userId != null ? greetingSession(userId, campaign) : null),
+    [campaign, userId],
   );
   const status = useSyncExternalStore(
     watchSession,
@@ -120,6 +119,8 @@ export function useChristmasCampaign() {
 
   return {
     active,
+    name: campaign?.name,
+    index: active ? session.index() : 0,
     visible: active && isOpen,
     read: active && status === "read",
     open,

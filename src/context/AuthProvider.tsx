@@ -4,9 +4,9 @@ import { AuthServiceError } from "@/services/authService";
 import * as authService from "@/services/authService";
 import type { AuthUser } from "@/types/auth";
 import {
-  endChristmasSession,
-  startChristmasSession,
-} from "@/utils/christmasCampaign";
+  endGreetingSession,
+  startGreetingSession,
+} from "@/utils/greetingCampaign";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 export default function AuthProvider({ children }: React.PropsWithChildren) {
@@ -45,7 +45,7 @@ export default function AuthProvider({ children }: React.PropsWithChildren) {
   const login = useCallback<AuthContextValue["login"]>(
     async (credentials, startup) => {
       const user = await authService.login(credentials, startup);
-      startChristmasSession(user.id);
+      startGreetingSession(user.id);
       setCurrentUser(user);
     },
     [],
@@ -63,14 +63,14 @@ export default function AuthProvider({ children }: React.PropsWithChildren) {
   const logout = useCallback(async () => {
     try {
       await authService.logout();
-      if (currentUser) endChristmasSession(currentUser.id);
+      if (currentUser) endGreetingSession(currentUser.id);
       setCurrentUser(null);
     } catch (error) {
       if (
         error instanceof AuthServiceError &&
         [401, 419].includes(error.status)
       ) {
-        if (currentUser) endChristmasSession(currentUser.id);
+        if (currentUser) endGreetingSession(currentUser.id);
         setCurrentUser(null);
         return;
       }
