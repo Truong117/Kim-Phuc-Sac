@@ -6,13 +6,18 @@ import PageBreadCrumb from "@/components/common/PageBreadCrumb";
 import KpsDatePicker from "@/components/common/KpsDatePicker";
 import Button from "@/components/ui/button/Button";
 import AnalyticsDataStatus from "@/components/social-analytics/AnalyticsDataStatus";
+import AnalyticsSyncNotice from "@/components/social-analytics/AnalyticsSyncNotice";
 import AnalyticsOverview from "@/components/social-analytics/AnalyticsOverview";
 import AnalyticsPostWorkspace from "@/components/social-analytics/AnalyticsPostWorkspace";
 import AnalyticsActions from "@/components/social-analytics/AnalyticsActions";
 import AnalyticsPostDetail from "@/components/social-analytics/AnalyticsPostDetail";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthorization } from "@/hooks/useAuthorization";
-import { useFacebookAnalytics } from "@/hooks/useFacebookAnalytics";
+import {
+  useFacebookAnalytics,
+  useFacebookSyncCooldown,
+} from "@/hooks/useFacebookAnalytics";
+import { ApiServiceError } from "@/services/apiClient";
 import { useWeeklyPlanV3NavigationSafety } from "@/utils/weeklyPlanV3NavigationSafety";
 import { useModal } from "@/hooks/useModal";
 import { AiIcon, DocsIcon, GridIcon } from "@/icons";
@@ -90,6 +95,14 @@ function Workspace() {
     ["queued", "running"].includes(data.sync.status) &&
     !data.sync.interrupted;
   const actionBusy = busy === api.key;
+  const recovering =
+    data?.sampling?.enabled &&
+    data.sampling.status === "paused" &&
+    data.connection_status === "connected" &&
+    data.principal_available;
+  const cooldown = useFacebookSyncCooldown(
+    recovering ? data?.sampling?.retry_after : null,
+  );
   async function openPost(id: number) {
     if (!api.selected || !data) return;
     detailRequest.current?.abort();
@@ -190,9 +203,19 @@ function Workspace() {
           });
         api.refresh();
       }
-    } catch {
-      if (api.current.current === key)
-        setMessage({ key, text: t("actionError"), error: true });
+    } catch (error) {
+      if (api.current.current === key) {
+        const conflict =
+          kind === "sync" &&
+          error instanceof ApiServiceError &&
+          error.status === 409;
+        setMessage({
+          key,
+          text: t(conflict ? "recovery.conflict" : "actionError"),
+          error: true,
+        });
+        if (conflict) api.refresh();
+      }
     } finally {
       window.clearTimeout(timeout);
       if (api.current.current === key) setBusy(null);
@@ -361,28 +384,39 @@ function Workspace() {
                   disabled={
                     actionBusy ||
                     !!waiting ||
+                    !!cooldown ||
+                    (recovering && api.loading) ||
                     !data ||
+                    data.sampling?.status === "blocked" ||
                     data.connection_status !== "connected" ||
                     !data.principal_available
                   }
                 >
-                  {waiting ? t("syncPending") : t("sync")}
+                  {t(
+                    waiting
+                      ? "syncPending"
+                      : recovering
+                        ? "recoverSync"
+                        : "sync",
+                  )}
                 </Button>
               </div>
             </div>
-            {message?.key === api.key && (
-              <p
-                role={message.error ? "alert" : "status"}
-                className={`rounded-lg p-3 text-sm ${message.error ? "bg-error-50 text-error-700 dark:bg-error-500/10 dark:text-error-400" : "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"}`}
-              >
-                {message.kind === "sync" && data?.sync.error_code
-                  ? t("syncFailed")
-                  : message.kind === "sync" &&
-                      data?.sync.progress?.phase === "completed"
+            {data && !waiting && (
+              <AnalyticsSyncNotice data={data} cooldown={cooldown} />
+            )}
+            {message?.key === api.key &&
+              !(message.kind === "sync" && data?.sync.error_code) && (
+                <p
+                  role={message.error ? "alert" : "status"}
+                  className={`rounded-lg p-3 text-sm ${message.error ? "bg-error-50 text-error-700 dark:bg-error-500/10 dark:text-error-400" : "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"}`}
+                >
+                  {message.kind === "sync" &&
+                  data?.sync.progress?.phase === "completed"
                     ? t("syncComplete")
                     : message.text}
-              </p>
-            )}
+                </p>
+              )}
             {api.error ? (
               <div
                 role="alert"

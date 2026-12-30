@@ -14,6 +14,7 @@ use App\Services\Social\FacebookPostTracking;
 use App\Services\Social\FacebookReference;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -24,12 +25,12 @@ class FacebookAnalyticsSync
 {
     public function __construct(private readonly FacebookMetricsClient $facebook, private readonly FacebookAnalyticsAccess $access, private readonly FacebookSamplingPolicy $sampling, private readonly FacebookPostTracking $tracking) {}
 
-    public function enqueue(int $entryId, int $requestedBy, bool $scheduled = false): bool
+    public function enqueue(int $entryId, int $requestedBy, bool $scheduled = false, int $delaySeconds = 0): bool
     {
-        return $this->prepare($entryId, $requestedBy, true, $scheduled) !== null;
+        return $this->prepare($entryId, $requestedBy, true, $scheduled, $delaySeconds) !== null;
     }
 
-    private function prepare(int $entryId, int $requestedBy, bool $dispatch, bool $scheduled = false): ?string
+    private function prepare(int $entryId, int $requestedBy, bool $dispatch, bool $scheduled = false, int $delaySeconds = 0): ?string
     {
         if (! $this->access->enabled() || ($scheduled && ! $this->sampling->enabled($entryId))) {
             return null;
@@ -39,7 +40,7 @@ class FacebookAnalyticsSync
             return null;
         }
 
-        return DB::transaction(function () use ($entryId, $requestedBy, $actor, $dispatch, $scheduled): ?string {
+        return DB::transaction(function () use ($entryId, $requestedBy, $actor, $dispatch, $scheduled, $delaySeconds): ?string {
             $entry = IntegrationEntry::query()->whereKey($entryId)->lockForUpdate()->first();
             if ($entry === null || ! $this->access->entries($actor)->whereKey($entryId)->exists()) {
                 return null;
@@ -54,6 +55,9 @@ class FacebookAnalyticsSync
             if ($state->leased_until?->isFuture() || ($state->status === 'queued' && $state->updated_at->gt(now()->subMinutes(6)) && ($dispatch || isset($state->counts['run_id'])))) {
                 return null;
             }
+            if (! $scheduled && $this->sampling->enabled($entryId)) {
+                abort_if($this->sampling->manualCooldown($state) !== null, 409, 'Facebook đang giới hạn lượt gọi. Vui lòng chờ hết thời gian tạm nghỉ trước khi khôi phục.');
+            }
             if ($scheduled) {
                 $plan = $state->sampling_schedule ?? [];
                 $binding = $connection->revision.':'.$entry->version.':'.$requestedBy;
@@ -61,15 +65,9 @@ class FacebookAnalyticsSync
                     $plan = ['binding' => $binding, 'activated_at' => $anchor->toIso8601String(), 'failures' => 0, 'paused' => false];
                 }
                 $plan['last_checked_at'] = $anchor->toIso8601String();
-                $this->sampling->save($state, $plan, $this->sampling->nextPageCheck($connection, $anchor, $this->sampling->nextCheck($anchor)));
-                if (($plan['paused'] ?? false) || (isset($plan['retry_after']) && CarbonImmutable::parse($plan['retry_after'])->gt($anchor))) {
-                    if (isset($plan['retry_after'])) {
-                        $this->sampling->save($state, $plan, CarbonImmutable::parse($plan['retry_after'])->max($anchor->addMinutes(5)));
-                    }
-
-                    return null;
-                }
+                // Expired jobs must be fenced even when they were recovery attempts.
                 if (in_array($state->status, ['queued', 'running'], true) && ($state->counts['mode'] ?? null) === 'scheduled') {
+                    $this->sampling->save($state, $plan, $anchor->addMinutes(5));
                     $state->fill(['status' => 'failed', 'error_code' => 'FACEBOOK_ANALYTICS_JOB_FAILED', 'lease_token' => null, 'leased_until' => null,
                         'counts' => [...$state->counts, 'phase' => 'failed', 'finished_at' => $anchor->toIso8601String()]])->save();
                     $this->sampling->failed($state, 'FACEBOOK_ANALYTICS_JOB_FAILED');
@@ -77,11 +75,36 @@ class FacebookAnalyticsSync
 
                     return null;
                 }
+                $recovering = $plan['paused'] ?? false;
+                if ($recovering && ! isset($plan['pause_id'])) {
+                    $this->sampling->pause($state, $plan, $state->error_code ?? 'FACEBOOK_ANALYTICS_SYNC_FAILED', $state->updated_at?->toImmutable() ?? $anchor);
+                    $plan = $state->sampling_schedule;
+                }
+                $retry = isset($plan['retry_after']) ? CarbonImmutable::parse($plan['retry_after']) : null;
+                if ($recovering) {
+                    if (! isset($plan['recovery_at']) || $plan['pause_code'] !== 'SOCIAL_RATE_LIMITED') {
+                        $this->sampling->save($state, $plan, $anchor->addMinutes(5));
+
+                        return null;
+                    }
+                    $retry = CarbonImmutable::parse($plan['recovery_at'])->max($retry ?? $anchor);
+                }
+                if ($retry?->gt($anchor)) {
+                    $this->sampling->save($state, $plan, $retry);
+
+                    return null;
+                }
                 $query = DB::table('facebook_analytics_posts')->where('social_connection_id', $connection->id)->where('organization_id', $connection->organization_id)
                     ->whereBetween('published_at', [$anchor->setTimezone('Asia/Ho_Chi_Minh')->subDays(89)->startOfDay()->utc(), $anchor]);
-                $discoveryDue = ! $state->catalogue_complete || $state->catalogued_at === null || $state->catalogued_at->lt($this->sampling->slots($anchor)['young']);
+                $discoveryDue = $recovering || ! $state->catalogue_complete || $state->catalogued_at === null || $state->catalogued_at->lt($this->sampling->slots($anchor)['young']);
                 if (! $discoveryDue && ! $this->scheduledPending($query, $anchor, self::definition(), app(FacebookMilestoneSampling::class)->enabled())->exists()) {
+                    $this->sampling->save($state, $plan, $this->sampling->nextPageCheck($connection, $anchor, $this->sampling->nextCheck($anchor)));
+
                     return null;
+                }
+                if ($recovering) {
+                    // Reserve this probe, but consume it only when the first batch can start.
+                    $plan['recovery_at'] = null;
                 }
             }
             if ((! $scheduled || ($discoveryDue ?? true)) && ($state->catalogue_complete || $state->from_date === null || $state->to_date !== now('Asia/Ho_Chi_Minh')->toDateString())) {
@@ -95,10 +118,13 @@ class FacebookAnalyticsSync
                     'from_date' => $state->from_date, 'to_date' => $state->to_date, 'phase' => 'catalogue', 'started_at' => now()->toIso8601String(), 'finished_at' => null]])->save();
             $this->progress($connection, $state);
             if ($scheduled) {
-                $this->sampling->save($state, [...$state->sampling_schedule, 'last_attempt_at' => $anchor->toIso8601String()], $anchor->addMinutes(5));
+                $this->sampling->save($state, [...$plan, 'last_attempt_at' => $anchor->toIso8601String()], $anchor->addMinutes(5));
             }
             if ($dispatch) {
-                SyncFacebookAnalytics::dispatch($entryId, $requestedBy, $runId, 1);
+                $job = SyncFacebookAnalytics::dispatch($entryId, $requestedBy, $runId, 1);
+                if ($scheduled && $delaySeconds > 0) {
+                    $job->delay($anchor->addSeconds($delaySeconds));
+                }
             }
 
             return $runId;
@@ -116,7 +142,7 @@ class FacebookAnalyticsSync
         $lease = (string) Str::uuid();
         $connection = null;
         $entryVersion = 0;
-        $state = DB::transaction(function () use ($entryId, $runId, $batchNumber, $lease, &$connection, &$entryVersion): ?FacebookAnalyticsState {
+        $state = DB::transaction(function () use ($entryId, $requestedBy, $runId, $batchNumber, $lease, &$connection, &$entryVersion): ?FacebookAnalyticsState {
             $entry = IntegrationEntry::query()->whereKey($entryId)->lockForUpdate()->first();
             if ($entry === null) {
                 return null;
@@ -132,6 +158,23 @@ class FacebookAnalyticsSync
                 return null;
             }
             $entryVersion = (int) ($row->counts['entry_version'] ?? 0);
+            // After a sleeping worker wakes, several delayed first batches can
+            // be available at once. Keep the same run, budget and heartbeat.
+            if ($batchNumber === 1 && ($row->counts['mode'] ?? null) === 'scheduled' && $this->sampling->enabled($entryId)) {
+                $gap = FacebookSamplingDispatcher::START_INTERVAL_SECONDS;
+                $key = 'facebook-analytics:scheduled-start';
+                if (! Cache::add($key, now()->addSeconds($gap)->timestamp, $gap)) {
+                    $wait = max(1, min($gap, (int) Cache::get($key) - now()->timestamp));
+                    SyncFacebookAnalytics::dispatch($entryId, $requestedBy, $runId, 1)->delay(now()->addSeconds($wait));
+
+                    return null;
+                }
+                $plan = $row->sampling_schedule ?? [];
+                if ($plan['paused'] ?? false) {
+                    $plan['recovery_attempts'] = (int) ($plan['recovery_attempts'] ?? 0) + 1;
+                    $row->sampling_schedule = $plan;
+                }
+            }
             $row->fill(['status' => 'running', 'lease_token' => $lease, 'leased_until' => now()->addMinutes(6)])->save();
 
             return $row;
