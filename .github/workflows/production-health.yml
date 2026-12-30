@@ -1,0 +1,39 @@
+name: Production health
+
+on:
+  schedule:
+    - cron: "*/10 7-21 * * *"
+      timezone: "Asia/Ho_Chi_Minh"
+    - cron: "0 22 * * *"
+      timezone: "Asia/Ho_Chi_Minh"
+
+permissions: {}
+concurrency: production-health
+
+jobs:
+  health:
+    if: github.repository == 'Truong117/Kim-Phuc-Sac' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check production API
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          // Scheduled jobs can start late. Check the actual local time before sending.
+          const now = new Date().toLocaleTimeString("en-GB", {
+            timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+          });
+          if (now < "07:00" || now > "22:00") {
+            console.log("Outside production hours, skipping check.");
+          } else {
+            const response = await fetch("https://kim-phuc-sac.onrender.com/api/health", {
+              method: "GET", redirect: "error", signal: AbortSignal.timeout(90_000),
+            });
+            if (response.status !== 200) throw new Error("Health HTTP " + response.status);
+            const body = await response.json();
+            if (body?.status !== "ok" || body?.service !== "kps-backend") {
+              throw new Error("Unexpected KPS health response");
+            }
+          }
+          NODE

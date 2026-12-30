@@ -61,7 +61,7 @@ function assertFull(plan) {
 }
 
 test("registry includes every isolated UI spec exactly once and every planned file exists", () => {
-  assert.equal(browserSpecs.length, 27);
+  assert.equal(browserSpecs.length, 28);
   assert.deepEqual(
     [...browserSpecs].sort(),
     readdirSync(path.join(repo, "e2e"))

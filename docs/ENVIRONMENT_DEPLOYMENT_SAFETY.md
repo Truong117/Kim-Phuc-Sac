@@ -255,6 +255,13 @@ Script mặc định plan-only, yêu cầu fingerprint cùng confirmation phrase
 
 Không phát hành trực tiếp từ feature branch, không cấu hình staging service theo `main`, và không dùng chức năng “redeploy latest” khi chưa đối chiếu commit SHA.
 
+### Giảm thời gian chờ khi Render Free khởi động
+
+- Workflow [Production health](../.github/workflows/production-health.yml) chỉ chạy theo lịch trên `main` của repo gốc. Mỗi ngày có 91 mốc cách nhau 10 phút từ 07:00 đến 22:00 giờ Việt Nam, gồm cả 22:00. Tác vụ chạy trễ ngoài khung giờ sẽ bỏ qua. Có thể xem kết quả hoặc tạm tắt trong **Actions → Production health**.
+- Mỗi lượt chỉ gửi một `GET /api/health` tới Render production, chờ tối đa 90 giây và kiểm tra HTTP 200 cùng JSON của KPS. Không cần secret, migration hay cấu hình mới. Phản hồi này xác nhận API trả lời, chưa kiểm tra TiDB hoặc đăng nhập.
+- [GitHub có thể chạy trễ hoặc bỏ lượt](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). Với repo công khai, lịch tự tắt sau 60 ngày không hoạt động. [Render Free](https://render.com/docs/free) cho 750 giờ mỗi tháng dùng chung trong workspace. Theo dõi cả staging và thời gian hoạt động ngoài lịch trên trang Billing của Render.
+- Khi mở ứng dụng hoặc chuẩn bị đăng nhập, trình duyệt báo chờ sau 3 giây hoặc ngay khi cần thử lại. Chỉ tự thử lại bước đọc phiên và lấy cookie CSRF khi kết nối gặp lỗi tạm thời, tối đa 6 lượt trong 105 giây cho mỗi bước. Sau đó người dùng có thể thử lại thủ công. Không tự gửi lại mật khẩu.
+
 ## Render và migration có kiểm soát
 
 Container web chỉ khởi động ứng dụng. Start command/Docker `CMD` không được chứa `php artisan migrate`, seeder, `migrate:fresh`, `migrate:refresh`, `migrate:reset` hoặc `db:wipe`.
