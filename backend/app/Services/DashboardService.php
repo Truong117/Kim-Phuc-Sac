@@ -31,11 +31,7 @@ class DashboardService
     /** @return array<string, mixed> */
     public function overview(User $viewer): array
     {
-        $membership = $this->memberships->activeMembershipFor($viewer, [
-            'organization:id,name',
-            'department:id,name',
-            'location:id,name',
-        ]) ?? throw new AccessDeniedHttpException;
+        $membership = $this->memberships->activeMembershipFor($viewer) ?? throw new AccessDeniedHttpException;
         $mode = $this->modeResolver->resolve($viewer, $membership);
         $businessDate = $this->clock->businessDate();
         $isWorkingDay = $this->calendar->isReportingDate($businessDate, $membership->organization_id);
@@ -92,9 +88,9 @@ class DashboardService
     private function context(OrganizationMembership $membership, DashboardMode $mode): ?array
     {
         $model = match ($mode) {
-            DashboardMode::ORGANIZATION => $membership->organization,
-            DashboardMode::DEPARTMENT => $membership->department,
-            DashboardMode::LOCATION => $membership->location,
+            DashboardMode::ORGANIZATION => $membership->loadMissing('organization:id,name')->organization,
+            DashboardMode::DEPARTMENT => $membership->loadMissing('department:id,name')->department,
+            DashboardMode::LOCATION => $membership->loadMissing('location:id,name')->location,
             DashboardMode::PERSONAL => null,
         };
 
@@ -535,7 +531,7 @@ class DashboardService
             return null;
         }
 
-        $today = $this->workReports->today($viewer);
+        $today = $this->workReports->today($viewer, forDashboard: true);
         /** @var DailyReport|null $report */
         $report = $today['report'];
 

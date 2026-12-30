@@ -304,6 +304,54 @@ class DashboardTest extends TestCase
             ->assertJsonPath('data.self_report.state', 'not_submitted_closed');
     }
 
+    public function test_viewer_reads_resolve_membership_and_permissions_once_per_request(): void
+    {
+        $departmentId = $this->departmentId('IT');
+        $admin = $this->businessUser('ADMIN', departmentId: $departmentId);
+        $this->createReport($admin, ['IN_PROGRESS', 'COMPLETED'], $departmentId);
+        $this->actingAs($admin, 'web');
+
+        foreach (['auth/me', 'navigation', 'workspaces', 'dashboard', 'dashboard/weekly-reporting'] as $path) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            try {
+                $this->getJson("/api/{$path}")->assertOk();
+                $queries = array_column(DB::getQueryLog(), 'query');
+            } finally {
+                DB::disableQueryLog();
+            }
+
+            $sql = strtolower(str_replace(['"', '`'], '', implode("\n", $queries)));
+            $memberships = substr_count($sql, 'from organization_memberships where organization_memberships.user_id =');
+            $grants = substr_count($sql, 'join role_permissions ');
+            $this->assertSame(1, $memberships, "Viewer membership lookup on {$path}");
+            $this->assertSame($path === 'auth/me' ? 0 : 1, $grants, "Full permission lookup on {$path}");
+            if ($path === 'dashboard') {
+                $this->assertStringNotContainsString('from report_comments ', $sql);
+                $this->assertLessThanOrEqual(26, count($queries), 'This dashboard fixture previously required 43 queries.');
+            }
+        }
+    }
+
+    public function test_primary_role_does_not_hide_other_grants_and_revocations_apply_on_the_next_request(): void
+    {
+        $viewer = $this->businessUser('OFFICE_STAFF');
+        $this->attachSeededRole($viewer, 'ADMIN');
+        $primaryName = DB::table('roles')->where('code', 'OFFICE_STAFF')->value('name');
+        $this->actingAs($viewer, 'web');
+        $this->getJson('/api/auth/me')->assertOk()->assertJsonPath('role.name', $primaryName);
+        $this->getJson('/api/dashboard')->assertOk()->assertJsonPath('data.mode', 'organization');
+        $this->getJson('/api/dashboard/weekly-reporting')->assertOk();
+
+        $membershipId = $viewer->defaultOrganizationMembership->id;
+        DB::table('membership_roles')->where('membership_id', $membershipId)->where('is_primary', false)->delete();
+        $this->getJson('/api/dashboard/weekly-reporting')->assertForbidden();
+        $this->getJson('/api/dashboard')->assertOk()->assertJsonPath('data.mode', 'personal');
+
+        DB::table('organization_memberships')->where('id', $membershipId)->update(['is_active' => false]);
+        $this->getJson('/api/dashboard')->assertUnauthorized();
+    }
+
     public function test_sunday_has_no_required_or_missing_reporters(): void
     {
         CarbonImmutable::setTestNow('2026-10-11 10:00:00 UTC');

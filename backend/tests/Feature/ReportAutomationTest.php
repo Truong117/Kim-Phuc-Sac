@@ -19,6 +19,7 @@ use App\Services\Mail\MailPresentation;
 use App\Services\Mail\ReportMailWindow;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AuthorizationSeeder;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -251,6 +252,24 @@ class ReportAutomationTest extends TestCase
         app(MailOutbox::class)->process($messages[0]->id);
         $this->assertSame('accepted', $messages[0]->fresh()->status);
         Http::assertSentCount(1);
+    }
+
+    public function test_idle_discovery_does_not_take_the_report_write_lock_and_still_picks_up_cutoff(): void
+    {
+        $this->report();
+        $started = 0;
+        DB::connection()->getEventDispatcher()->listen(TransactionBeginning::class, function () use (&$started): void {
+            $started++;
+        });
+        $this->tick();
+        $this->assertSame(0, $started);
+        $this->assertDatabaseCount('report_automation_cycles', 0);
+
+        $this->at('2026-11-03 23:00:00');
+        $this->tick();
+        $this->assertGreaterThan(0, $started);
+        $this->assertDatabaseCount('report_automation_cycles', 1);
+        $this->assertDatabaseCount('work_report_analyses', 1);
     }
 
     public function test_cutoff_generation_and_next_day_mail_are_separate_and_idempotent(): void

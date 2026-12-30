@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\WorkStatus;
 use App\Models\DailyReport;
+use App\Models\DailyReportItem;
 use App\Models\Department;
 use App\Models\Location;
 use App\Models\Organization;
@@ -60,7 +61,7 @@ class WorkReportService
     }
 
     /** @return array<string, mixed> */
-    public function today(User $user): array
+    public function today(User $user, bool $forDashboard = false): array
     {
         $membership = $this->activeMembership($user);
         $businessDate = $this->clock->businessDate();
@@ -75,7 +76,7 @@ class WorkReportService
             ->first();
 
         if ($report !== null) {
-            $this->loadDetail($report, $user);
+            $this->loadDetail($report, $user, $forDashboard);
         }
 
         return [
@@ -153,16 +154,12 @@ class WorkReportService
         $this->participation->ensureParticipant($membership);
         $lockedAt = $this->clock->cutoffForDate($date);
 
-        if (! $this->calendar->isReportingDate($date, $membership->organization_id)) {
-            throw new ConflictHttpException('Ngày này thuộc lịch nghỉ, không thể tạo báo cáo công việc mới.');
-        }
-
-        $this->ensureSubmissionWindow($date, $isMakeup);
+        $this->ensureSubmissionWindow($date, $isMakeup, $membership->organization_id);
 
         try {
             $report = DB::transaction(function () use ($author, $membership, $date, $lockedAt, $items, $details, $isMakeup): DailyReport {
                 Organization::query()->whereKey($membership->organization_id)->lockForUpdate()->firstOrFail();
-                $this->ensureSubmissionWindow($date, $isMakeup);
+                $this->ensureSubmissionWindow($date, $isMakeup, $membership->organization_id);
 
                 $report = DailyReport::query()->create([
                     'organization_id' => $membership->organization_id,
@@ -202,14 +199,15 @@ class WorkReportService
         return $this->loadDetail($report, $author);
     }
 
-    private function ensureSubmissionWindow(string $date, bool $isMakeup): void
+    private function ensureSubmissionWindow(string $date, bool $isMakeup, int $organizationId): void
     {
-        if (! $this->calendar->isReportingDate($date)) {
+        if (! $this->calendar->isReportingDate($date, $organizationId)) {
             throw new ConflictHttpException('Ngày này thuộc lịch nghỉ, không thể tạo báo cáo công việc mới.');
         }
 
         if ($isMakeup) {
-            if (! $this->calendar->canMakeupDate($date)) {
+            // The target holiday was checked just above, including after taking the lock.
+            if (! $this->clock->canMakeupDate($date)) {
                 throw ValidationException::withMessages(['report_date' => 'Chỉ được nộp bù trong 3 ngày lịch tiếp theo và trong cùng tuần (Thứ Hai–Thứ Bảy).']);
             }
         } elseif ($this->clock->isLocked($this->clock->cutoffForDate($date))) {
@@ -418,25 +416,38 @@ class WorkReportService
      */
     private function replaceItems(DailyReport $report, array $items, User $author): void
     {
-        $tasks = app(ReportTaskProgress::class)->lock($author, $report, $items);
+        $progress = app(ReportTaskProgress::class);
+        $tasks = $progress->lock($author, $report, $items);
+        $facebook = app(ReportFacebookPosts::class);
+        $batch = [];
         foreach ($items as $index => $item) {
-            $row = $report->items()->create([
+            $row = $report->items()->make([
                 'content' => $item['content'],
                 'result' => $item['result'] ?? '',
                 'status' => $item['status'],
                 'note' => $item['note'] ?? null,
                 'issue' => $item['issue'] ?? null,
                 'evidence_links' => $item['evidence_links'] ?? null,
-                'facebook_selections' => app(ReportFacebookPosts::class)->selections($author, $item, null, $index),
+                'facebook_selections' => $facebook->selections($author, $item, null, $index),
                 'sort_order' => $index + 1,
             ]);
-            app(ReportTaskProgress::class)->apply($author, $report, $row, $item, $tasks);
+            // Linked progress needs generated item IDs immediately, including on mixed reports.
+            if ($tasks !== [] || count($items) === 1) {
+                $row->save();
+                $progress->apply($author, $report, $row, $item, $tasks);
+            } else {
+                // Keep relationship keys, timestamps, enum and JSON casts on the model.
+                $batch[] = $row->updateTimestamps()->getAttributes();
+            }
+        }
+        foreach (array_chunk($batch, 10) as $rows) {
+            DailyReportItem::query()->insert($rows);
         }
     }
 
-    private function loadDetail(DailyReport $report, User $viewer): DailyReport
+    private function loadDetail(DailyReport $report, User $viewer, bool $forDashboard = false): DailyReport
     {
-        $report->load([
+        $report->load($forDashboard ? ['items'] : [
             'user:id,name,email',
             'department:id,name',
             'location:id,name',
