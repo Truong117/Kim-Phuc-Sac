@@ -2,9 +2,9 @@ name: Production health
 
 on:
   schedule:
-    - cron: "*/10 6-22 * * *"
+    - cron: "*/10 7-21 * * *"
       timezone: "Asia/Ho_Chi_Minh"
-    - cron: "0 23 * * *"
+    - cron: "0 22 * * *"
       timezone: "Asia/Ho_Chi_Minh"
 
 permissions: {}
@@ -24,7 +24,7 @@ jobs:
           const now = new Date().toLocaleTimeString("en-GB", {
             timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
           });
-          if (now < "06:00" || now > "23:00") {
+          if (now < "07:00" || now > "22:00") {
             console.log("Outside production hours, skipping check.");
           } else {
             const response = await fetch("https://kim-phuc-sac.onrender.com/api/health", {

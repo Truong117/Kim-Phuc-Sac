@@ -12,14 +12,14 @@ const source = workflow.match(
 )[1];
 const probe = new Script(`(async () => { ${source} })()`);
 
-test("only the production repository schedules checks, including a single check at 23:00", () => {
+test("only the production repository schedules checks, including a single check at 22:00", () => {
   const triggers = workflow.match(/^on:\n([\s\S]*?)\n\S/m)[1];
   assert.equal(
     triggers.trim(),
     `schedule:
-    - cron: "*/10 6-22 * * *"
+    - cron: "*/10 7-21 * * *"
       timezone: "Asia/Ho_Chi_Minh"
-    - cron: "0 23 * * *"
+    - cron: "0 22 * * *"
       timezone: "Asia/Ho_Chi_Minh"`,
   );
   assert.match(
@@ -56,19 +56,19 @@ async function runAt(
   return calls;
 }
 
-test("a full day in Vietnam has 103 allowed ten-minute slots across UTC midnight", async () => {
+test("a full day in Vietnam has 91 ten-minute slots from 07:00 through 22:00", async () => {
   const midnight = Date.parse("2026-12-29T00:00:00+07:00");
   let total = 0;
   for (let minute = 0; minute < 24 * 60; minute += 10) {
     const calls = await runAt(midnight + minute * 60_000);
-    assert.equal(calls, minute >= 360 && minute <= 1380 ? 1 : 0);
+    assert.equal(calls, minute >= 7 * 60 && minute <= 22 * 60 ? 1 : 0);
     total += calls;
   }
-  assert.equal(total, 103);
-  assert.equal(await runAt("2026-12-28T22:59:59Z"), 0);
-  assert.equal(await runAt("2026-12-28T23:00:00Z"), 1);
-  assert.equal(await runAt("2026-12-29T16:00:59Z"), 1);
-  assert.equal(await runAt("2026-12-29T16:01:00Z"), 0);
+  assert.equal(total, 91);
+  assert.equal(await runAt("2026-12-28T23:59:59Z"), 0);
+  assert.equal(await runAt("2026-12-29T00:00:00Z"), 1);
+  assert.equal(await runAt("2026-12-29T15:00:59Z"), 1);
+  assert.equal(await runAt("2026-12-29T15:01:00Z"), 0);
 });
 
 test("a failed or unrelated health response fails the run", async () => {
