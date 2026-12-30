@@ -52,14 +52,15 @@ export default function TaskList() {
   const [requestVersion, setRequestVersion] = useState(0);
 
   useEffect(() => {
+    if (filters === queryFilters) return;
     const timeout = window.setTimeout(() => {
-      setQueryFilters({ ...filters });
+      setQueryFilters(filters);
       setCurrentPage(1);
       setIsLoading(true);
     }, 300);
 
     return () => window.clearTimeout(timeout);
-  }, [filters]);
+  }, [filters, queryFilters]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -110,6 +111,14 @@ export default function TaskList() {
     [],
   );
 
+  const handleReset = () => {
+    setFilters(initialFilters);
+    if (queryFilters === initialFilters && currentPage !== 1) {
+      setIsLoading(true);
+      setCurrentPage(1);
+    }
+  };
+
   const retry = () => {
     setError(null);
     setIsLoading(true);
@@ -145,7 +154,7 @@ export default function TaskList() {
           references={references}
           isLoading={isReferenceLoading}
           onChange={handleChange}
-          onReset={() => setFilters(initialFilters)}
+          onReset={handleReset}
         />
 
         {error ? (

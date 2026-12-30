@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\IntegrationEntry;
 use App\Models\SocialConnection;
 use App\Models\User;
+use App\Services\Social\ReportFacebookPosts;
 use App\Services\Social\SocialMetricsSync;
 use Database\Seeders\AuthorizationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -170,6 +171,39 @@ class ReportFacebookPostsTest extends TestCase
         $this->getJson('/api/reports/facebook-posts?'.http_build_query(['entry_id' => $this->entry->id, 'from_date' => '2026-10-30', 'to_date' => '2026-11-05', 'source_url' => $this->share, 'cursor' => $batch['next_cursor']]))->assertOk();
         Http::assertSent(fn ($request) => ($request['after'] ?? null) === 'opaque-provider-cursor' && str_starts_with($request->url(), 'https://graph.facebook.com/'));
         $this->getJson('/api/reports/facebook-posts?from_date=2026-10-30&to_date=2026-11-05&cursor=forged')->assertUnprocessable();
+    }
+
+    public function test_signing_more_posts_does_not_add_queries_and_the_second_proof_can_be_saved(): void
+    {
+        $picker = app(ReportFacebookPosts::class);
+        $input = ['to_date' => '2026-11-05', 'source_url' => $this->share];
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $one = $picker->listing($this->staff, ['from_date' => '2026-11-05'] + $input)['data'];
+            $queries = count(DB::getQueryLog());
+            $this->assertCount(1, $one);
+
+            DB::flushQueryLog();
+            $posts = $picker->listing($this->staff, ['from_date' => '2026-11-04'] + $input)['data'];
+            $this->assertCount(2, $posts);
+            $this->assertCount($queries, DB::getQueryLog());
+
+            $choices = array_map(fn ($post) => $post + ['revision' => $this->connection->revision], $posts);
+            DB::flushQueryLog();
+            $this->assertSame([], $picker->present($this->staff, [], true));
+            $this->assertSame(['', ''], array_column($picker->present($this->staff, $choices, false), 'selection_token'));
+            $this->assertCount(0, DB::getQueryLog());
+
+            $editable = $picker->present($this->staff, $choices, true);
+            $this->assertNotEmpty($editable[1]['selection_token']);
+            $this->assertCount(1, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $this->actingAs($this->staff)->postJson('/api/reports', $this->payload($posts[1]))->assertCreated()
+            ->assertJsonPath('data.items.0.facebook_selections.0.external_id', '100_555');
     }
 
     public function test_manual_selection_round_trips_is_audited_and_sync_uses_id_without_resolving_share_or_catalogue(): void

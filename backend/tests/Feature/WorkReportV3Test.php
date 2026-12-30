@@ -7,6 +7,7 @@ use App\Models\DailyReport;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\AuthorizationFixtures;
 use Tests\TestCase;
 
@@ -33,6 +34,28 @@ class WorkReportV3Test extends TestCase
         }
 
         return $user->fresh();
+    }
+
+    public function test_plain_items_are_written_in_batches_with_casts_order_and_timestamps(): void
+    {
+        $this->actingAs($this->author(), 'web');
+        $items = array_map(fn ($i) => [
+            'content' => "Đầu việc $i", 'status' => 'COMPLETED', 'result' => "Kết quả $i",
+            'evidence_links' => ["https://example.com/$i"],
+        ], range(1, 25));
+        DB::enableQueryLog();
+        $response = $this->postJson('/api/reports', [
+            'form_version' => 3, 'next_day_plan' => 'Duyệt video', 'items' => $items,
+        ])->assertCreated()->assertJsonCount(25, 'data.items');
+        $inserts = collect(DB::getQueryLog())->filter(fn ($q) => preg_match('/^insert into .daily_report_items./i', $q['query']));
+        DB::disableQueryLog();
+        $this->assertCount(3, $inserts);
+        $rows = DailyReport::findOrFail($response->json('data.id'))->items;
+        $this->assertSame(range(1, 25), $rows->pluck('sort_order')->all());
+        $this->assertSame(array_column($items, 'content'), $rows->pluck('content')->all());
+        $this->assertSame(array_column($items, 'evidence_links'), $rows->pluck('evidence_links')->all());
+        $this->assertTrue($rows->every(fn ($row) => $row->id && $row->created_at && $row->updated_at
+            && $row->status->value === 'COMPLETED' && $row->facebook_selections === []));
     }
 
     public function test_fields_round_trip_and_item_identity_survives_reordering(): void

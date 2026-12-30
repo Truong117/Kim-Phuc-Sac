@@ -102,10 +102,19 @@ class ReportAutomation
         abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/D', $start), 409, 'REPORT_AUTOMATION_START_DATE_REQUIRED');
         $first = CarbonImmutable::createFromFormat('!Y-m-d', $start, config('reports.timezone'));
         abort_unless($first && $first->toDateString() === $start, 409, 'REPORT_AUTOMATION_INVALID_START_DATE');
+
+        // Most ticks have nothing to allocate. Don't queue behind (or block) a
+        // report save on the organization row just to discover that fact.
+        $candidate = $this->nextDate($organization, $first);
+        if ($candidate->toDateString() > $this->clock->businessDate()
+            || $this->clock->cutoffForDate($candidate->toDateString())->isFuture()) {
+            return;
+        }
+
         DB::transaction(function () use ($actor, $organization, $first): void {
             Organization::query()->whereKey($organization)->lockForUpdate()->firstOrFail();
-            $last = ReportAutomationCycle::query()->where('organization_id', $organization)->max('end_date');
-            $date = $last === null ? $first : CarbonImmutable::parse($last, config('reports.timezone'))->addDay();
+            // A concurrent tick may already have advanced the cursor.
+            $date = $this->nextDate($organization, $first);
             // At most 14 calendar days are allocated per wake-up; the database is the cursor.
             for ($i = 0; $i < 14 && $date->toDateString() <= $this->clock->businessDate(); $i++, $date = $date->addDay()) {
                 if ($this->clock->cutoffForDate($date->toDateString())->isFuture()) {
@@ -118,6 +127,13 @@ class ReportAutomation
                 }
             }
         });
+    }
+
+    private function nextDate(int $organization, CarbonImmutable $first): CarbonImmutable
+    {
+        $last = ReportAutomationCycle::query()->where('organization_id', $organization)->max('end_date');
+
+        return $last === null ? $first : CarbonImmutable::parse($last, config('reports.timezone'))->addDay();
     }
 
     private function reconcile(User $actor, ReportAutomationCycle $cycle): void

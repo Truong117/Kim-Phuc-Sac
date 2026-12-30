@@ -16,11 +16,10 @@ class ReportLinkCheck
 
     public function check(User $actor, array $urls): array
     {
-        $organization = app(KpsMembershipResolver::class)->activeMembershipFor($actor)?->organization_id;
         $budget = 3;
         $deadline = microtime(true) + 10;
         $rows = [];
-        $progress = ['catalogue_posts' => 0, 'checked_posts' => 0, 'pending_posts' => 0, 'opaque_alias_posts' => 0, 'failures' => []];
+        $references = [];
         foreach ($urls as $url) {
             $reference = FacebookReference::url($url);
             if ($reference === null || ! config('social_metrics.enabled')) {
@@ -30,7 +29,16 @@ class ReportLinkCheck
             }
             $resolved = $this->resolver->resolve($url, $budget, $deadline);
             $rows[] = ['url' => $url, 'status' => $resolved['status'] === 'resolved' ? 'identified' : $resolved['status'], 'canonical_url' => $resolved['url']];
+            if ($resolved['status'] === 'resolved') {
+                $references[array_key_last($rows)] = FacebookReference::keys($resolved['url']);
+            }
         }
+        if ($references === []) {
+            return $rows;
+        }
+
+        $progress = ['catalogue_posts' => 0, 'checked_posts' => 0, 'pending_posts' => 0, 'opaque_alias_posts' => 0, 'failures' => []];
+        $organization = app(KpsMembershipResolver::class)->activeMembershipFor($actor)?->organization_id;
         $connections = SocialConnection::query()->where('organization_id', $organization)->where('status', 'connected')
             ->whereIn('integration_entry_id', IntegrationEntry::query()->where('organization_id', $organization)->where('kind', 'social')->where('platform', 'facebook')->where('enabled', true)->select('id'))->orderBy('id')->limit(6)->get();
         $issues = $connections->isEmpty() ? ['SOCIAL_CONNECTION_UNAVAILABLE' => true] : [];
@@ -40,7 +48,7 @@ class ReportLinkCheck
         // Checks never grant employees access to other reports or integration credentials.
         $authorization = new AuthorizationService(new KpsMembershipResolver);
         foreach ($connections->take(5) as $connection) {
-            if (! collect($rows)->contains('status', 'identified')) {
+            if ($references === []) {
                 break;
             }
             if (microtime(true) >= $deadline) {
@@ -65,13 +73,16 @@ class ReportLinkCheck
                         continue;
                     }
                     try {
-                        $posts = $this->facebook->posts($connection->access_token, $connection->page_id, $deadline);
-                        Cache::put($key, $posts, 120);
+                        // Another request may have filled this revision's catalogue before we acquired the lock.
+                        $posts = Cache::get($key);
+                        if (! is_array($posts)) {
+                            $posts = $this->facebook->posts($connection->access_token, $connection->page_id, $deadline);
+                            Cache::put($key, $posts, 120);
+                        }
                     } finally {
                         $lock->release();
                     }
                 }
-                $references = array_map(fn ($row) => FacebookReference::keys($row['canonical_url'] ?? ''), array_filter($rows, fn ($row) => $row['status'] === 'identified'));
                 $prepared = $this->matcher->prepare($posts, $references, $budget, $deadline);
                 $detail = $prepared['progress'];
                 foreach (['catalogue_posts', 'checked_posts', 'pending_posts', 'opaque_alias_posts'] as $field) {
@@ -102,19 +113,22 @@ class ReportLinkCheck
 
                     continue;
                 }
-                foreach ($rows as &$row) {
-                    if ($row['status'] !== 'identified') {
-                        continue;
+                $catalogueKeys = [];
+                foreach ($prepared['posts'] as $post) {
+                    foreach ($post['_reference_keys'] as $key) {
+                        $catalogueKeys[$key] = true;
                     }
-                    foreach ($prepared['posts'] as $post) {
-                        if (array_intersect(FacebookReference::keys($row['canonical_url']), $post['_reference_keys']) !== []) {
-                            $row['status'] = 'matched';
-                            $row['page_name'] = $connection->page_name;
+                }
+                foreach ($references as $index => $keys) {
+                    foreach ($keys as $key) {
+                        if (isset($catalogueKeys[$key])) {
+                            $rows[$index]['status'] = 'matched';
+                            $rows[$index]['page_name'] = $connection->page_name;
+                            unset($references[$index]);
                             break;
                         }
                     }
                 }
-                unset($row);
             } catch (Throwable $exception) {
                 $allowed = ['SOCIAL_RECONNECT_REQUIRED', 'SOCIAL_RATE_LIMITED', 'SOCIAL_PERMISSION_OR_OBJECT_UNAVAILABLE', 'SOCIAL_PROVIDER_UNAVAILABLE', 'SOCIAL_NOT_CONFIGURED'];
                 $issues[in_array($exception->getMessage(), $allowed, true) ? $exception->getMessage() : 'SOCIAL_PROVIDER_UNAVAILABLE'] = true;
@@ -128,13 +142,10 @@ class ReportLinkCheck
                 break;
             }
         }
-        foreach ($rows as &$row) {
-            if ($row['status'] === 'identified') {
-                $row['reason_code'] = $reason;
-                $row['progress'] = $progress;
-            }
+        foreach (array_keys($references) as $index) {
+            $rows[$index]['reason_code'] = $reason;
+            $rows[$index]['progress'] = $progress;
         }
-        unset($row);
 
         return $rows;
     }

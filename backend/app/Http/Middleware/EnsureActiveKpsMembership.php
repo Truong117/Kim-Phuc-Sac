@@ -40,6 +40,19 @@ class EnsureActiveKpsMembership
 
         $request->attributes->set(self::REQUEST_ATTRIBUTE, $membership);
 
-        return $next($request);
+        if (! $request->isMethod('GET') || ! $request->is(
+            'api/auth/me', 'api/navigation', 'api/workspaces', 'api/dashboard', 'api/dashboard/weekly-reporting',
+        )) {
+            return $next($request);
+        }
+
+        // Only these read endpoints may share the viewer verified above. A subsequent
+        // request (including one in the same process) must verify membership again.
+        $request->attributes->set(KpsMembershipResolver::READ_SNAPSHOT, $membership->withoutRelations());
+        try {
+            return $next($request);
+        } finally {
+            $request->attributes->remove(KpsMembershipResolver::READ_SNAPSHOT);
+        }
     }
 }

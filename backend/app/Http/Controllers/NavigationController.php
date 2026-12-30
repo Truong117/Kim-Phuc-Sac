@@ -43,6 +43,7 @@ class NavigationController extends Controller
         $user = $request->user();
 
         $items = [];
+        $canReadAiReports = null;
 
         foreach (self::NAVIGATION_PERMISSIONS as $navigationKey => $permission) {
             if ($navigationKey === 'reports.new' && ! $reportParticipation->isParticipant($user)) {
@@ -57,11 +58,11 @@ class NavigationController extends Controller
                 $isAllowed = $isAllowed && config('website_leads.enabled') && Schema::hasTable('website_leads') && Schema::hasTable('website_lead_routes');
             }
             if ($navigationKey === 'ai.insights') {
-                $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
+                $isAllowed = $isAllowed && ($canReadAiReports ??= app(AiReportAccess::class)->allows($user))
                     && $authorization->allows($user, 'reports.view');
             }
             if ($navigationKey === 'ai.costs') {
-                $isAllowed = $isAllowed && app(AiReportAccess::class)->allows($user)
+                $isAllowed = $isAllowed && ($canReadAiReports ??= app(AiReportAccess::class)->allows($user))
                     && in_array($authorization->scopeFor($user, 'reports.view'), [DataScope::ORGANIZATION, DataScope::ALL], true);
             }
             if ($navigationKey === 'weekly-plans') {
