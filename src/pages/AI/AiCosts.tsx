@@ -10,6 +10,7 @@ import Button from "@/components/ui/button/Button";
 import AiCostBreakdown from "@/components/ai-costs/AiCostBreakdown";
 import { aiCostMoney, aiCostNumber } from "@/utils/aiCosts";
 import AiCostAlerts from "@/components/ai-costs/AiCostAlerts";
+import AssistantCosts from "@/components/chat/AssistantCosts";
 import AiCostRecords from "@/components/ai-costs/AiCostRecords";
 import {
   aiCostToday,
@@ -50,6 +51,7 @@ export default function AiCosts() {
         description={t("subtitle")}
       />
       <PageBreadCrumb pageTitle={t("title")} headingLevel={1} />
+      <AssistantCosts>
       <div className="space-y-6 pb-8 kps-ai-theme">
         <div className="space-y-2 text-sm text-gray-600 dark:text-gray-400">
           <p>{t("subtitle")}</p>
@@ -271,6 +273,7 @@ export default function AiCosts() {
           </>
         )}
       </div>
+      </AssistantCosts>
     </>
   );
 }

@@ -106,7 +106,7 @@ async function setup(
             : options.crmOnly
               ? ["customers"]
               : options.crm
-                ? ["customers", "website-leads"]
+                ? ["customers", "website-leads", "ai.assistant"]
                 : ["website-leads"],
         },
       });
@@ -613,6 +613,210 @@ test("A stale request preserves the consultation and can be unchecked to save on
   expect(state.activities[1]).not.toHaveProperty("complete_website_lead_id");
   expect(state.activities[1]).not.toHaveProperty("expected_lead_revision");
   expect(state.writes).toEqual([]);
+});
+
+test("KPS assistant preserves filters, keeps text private and rechecks moved leads", async ({
+  page,
+}) => {
+  const state = await setup(page, { crm: true, sales: true });
+  const calls: string[] = [];
+  let moved = false;
+  await page.route("**/api/assistant*", async (route) => {
+    const url = new URL(route.request().url());
+    calls.push(url.search);
+    expect(route.request().method()).toBe("GET");
+    await route.fulfill({
+      json: {
+        topics: ["leads", "care", "today", "report", "help"],
+        department: "Kinh doanh",
+        organization: false,
+        at: "2026-12-18T09:15:00+07:00",
+        result: url.searchParams.has("topic")
+          ? {
+              total: moved ? 0 : 1,
+              pages: 1,
+              rows: moved
+                ? []
+                : [
+                    {
+                      label: "TV-000124",
+                      detail: "Kem chống nắng · 08:35",
+                      to: "/website-leads/124",
+                    },
+                  ],
+            }
+          : undefined,
+      },
+    });
+  });
+  await page.goto("/website-leads");
+  const launch = page.getByRole("button", { name: "Mở trợ lý KPS" });
+  await launch.click();
+  const dialog = page.getByRole("dialog", { name: "Trợ lý KPS" });
+  const input = dialog.getByRole("textbox", { name: "Nhập câu hỏi" });
+  await expect(dialog.getByText("Phiếu mới của tôi")).toBeVisible();
+  await input.fill("gửi mail cho a@example.test");
+  await input.press("Enter");
+  await expect(dialog.getByText(/Hãy bỏ thông tin/)).toBeVisible();
+  await input.fill("khach hom nay");
+  await input.press("Enter");
+  await expect(dialog.getByText(/Bạn muốn xem phiếu mới/)).toBeVisible();
+  await input.fill("phieu moi");
+  await input.press("Enter");
+  await expect(dialog.getByText("TV-000124")).toBeVisible();
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 770 });
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+  await launch.click();
+  await expect(dialog.getByText("TV-000124")).toBeVisible();
+  await dialog.getByRole("button", { name: "Mở rộng" }).click();
+  await expect(page).toHaveURL(/ai\/assistant$/);
+  const assistant = page.getByRole("region", { name: "Trợ lý KPS" });
+  const lead = assistant.getByRole("button", { name: /TV-000124/ });
+  await expect(lead).toBeVisible();
+  moved = true;
+  await lead.click();
+  await expect(assistant.getByText(/Danh sách vừa thay đổi/)).toBeVisible();
+  await expect(lead).toHaveCount(0);
+  expect(calls.every((q) => !q || q === "?topic=leads")).toBe(true);
+  expect(state.writes).toHaveLength(0);
+});
+
+test("KPS assistant V2 requires opt-in, explicit confirmation and a fresh copy check", async ({
+  page,
+}, testInfo) => {
+  const state = await setup(page, { crm: true });
+  const token = "a".repeat(64);
+  const copy = "b".repeat(64);
+  const expires_at = new Date(Date.now() + 900000).toISOString();
+  let generated = 0;
+  let verified = 0;
+  let revoked = false;
+  let intentCalls = 0;
+  await page.route("**/api/assistant**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/api/assistant") {
+      const progress = url.searchParams.get("topic") === "progress";
+      return route.fulfill({
+        json: {
+          topics: ["progress", "history", "unassigned", "help"],
+          organization: true,
+          department: null,
+          at: "2026-12-28T15:00:00+07:00",
+          ai: revoked
+            ? undefined
+            : {
+                enabled: true,
+                intent: true,
+                drafts: ["meeting"],
+                remaining: 10,
+                draftsRemaining: 3,
+              },
+          result: progress
+            ? {
+                working: true,
+                cutoff: "2026-12-28T23:00:00+07:00",
+                to: "/",
+                counts: { submitted: 7, expected: 9, missing: 2 },
+                rows: [
+                  { label: "Kinh doanh", detail: "3/4" },
+                  { label: "Marketing", detail: "2/3" },
+                  { label: "Văn phòng", detail: "2/2" },
+                ],
+              }
+            : undefined,
+        },
+      });
+    }
+    const body = request.postDataJSON();
+    expect(request.method()).toBe("POST");
+    if (url.pathname === "/api/assistant/intent") {
+      intentCalls++;
+      expect(body.consent).toBe(true);
+      return route.fulfill({
+        json: { assisted: true, query: { topic: "progress" } },
+      });
+    }
+    if (url.pathname === "/api/assistant/preview") {
+      expect(body).toEqual({ type: "meeting", cutoff: true });
+      return route.fulfill({
+        json: {
+          token,
+          expires_at,
+          facts: ["Toàn công ty · Đã lưu 7/9", "Chưa lưu 2", "Giờ khóa 23:00"],
+        },
+      });
+    }
+    if (url.pathname === "/api/assistant/draft") {
+      expect(body).toEqual({
+        token,
+        consent: true,
+        requestId: expect.any(String),
+      });
+      generated++;
+      return route.fulfill({
+        json: {
+          token: copy,
+          expires_at,
+          lines: [
+            "Đã có 7/9 người lưu báo cáo.",
+            "Còn 2 người chưa lưu.",
+            "Đề nghị kiểm tra lại trước 23:00.",
+          ],
+        },
+      });
+    }
+    expect(url.pathname).toBe("/api/assistant/verify");
+    expect(body).toEqual({ token: copy });
+    verified++;
+    revoked = true;
+    return route.fulfill({ status: 403, json: { message: "Forbidden" } });
+  });
+  await page.setViewportSize({ width: 1440, height: 945 });
+  await page.goto("/ai/assistant");
+  const chat = page.getByRole("region", { name: "Trợ lý KPS" });
+  const toggle = chat.getByRole("switch", { name: "Hỗ trợ AI" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  const input = chat.getByRole("textbox", { name: "Nhập câu hỏi" });
+  await input.fill("Đã đủ quân số chưa?");
+  await input.press("Enter");
+  await expect(chat.getByText(/Trợ lý chỉ hỗ trợ/)).toBeVisible();
+  expect(intentCalls).toBe(0);
+  await toggle.click();
+  await chat.getByRole("button", { name: "Bật hỗ trợ AI" }).click();
+  await input.fill("Đã đủ quân số chưa?");
+  await input.press("Enter");
+  const button = chat.getByRole("button", { name: "Soạn nháp giao ban" });
+  await expect(button).toBeVisible();
+  expect(intentCalls).toBe(1);
+  await expect(
+    chat.getByText("Marketing").filter({ visible: true }),
+  ).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button.click();
+  await expect(chat.getByText("Toàn công ty · Đã lưu 7/9")).toBeVisible();
+  expect(generated).toBe(0);
+  expect(await chat.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath("preview.png") });
+  await chat.getByRole("button", { name: "Tạo bản nháp" }).click();
+  await expect(chat.getByText("AI soạn", { exact: true })).toBeVisible();
+  await expect(chat.getByText("Chưa lưu", { exact: true })).toBeVisible();
+  expect(generated).toBe(1);
+  await page.screenshot({ path: testInfo.outputPath("draft.png") });
+  await chat.getByRole("button", { name: "Sao chép", exact: true }).click();
+  await expect(chat.getByText("AI soạn", { exact: true })).toHaveCount(0);
+  expect(verified).toBe(1);
+  await expect(toggle).toHaveCount(0);
+  expect(state.writes).toHaveLength(0);
 });
 
 test("The assistant launcher leaves the linked profile accessible at its scroll position", async ({

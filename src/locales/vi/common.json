@@ -2271,6 +2271,9 @@
   },
   "auth": {
     "initializing": "Đang kiểm tra phiên đăng nhập...",
+    "waking": "Máy chủ có thể đang khởi động. Hệ thống sẽ tự thử lại nếu cần. Bạn không cần tải lại trang.",
+    "unavailable": "Chưa thể kiểm tra phiên đăng nhập. Vui lòng kiểm tra kết nối mạng và thử lại.",
+    "retry": "Thử lại",
     "login": {
       "metaTitle": "Đăng nhập | KIM PHỤC SẮC",
       "metaDescription": "Đăng nhập KPS Internal System",

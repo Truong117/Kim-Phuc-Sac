@@ -20,7 +20,7 @@ final class AiCostSummary
             ->join('ai_budget_periods as p', 'p.id', '=', 'u.ai_budget_period_id')
             ->where('u.organization_id', $organizationId)
             ->where('p.environment', (string) config('app.env'))
-            ->where('p.provider', 'openai')->where('u.provider', 'openai')
+            ->whereIn('p.provider', AiCostLedger::openAiPools())->where('u.provider', 'openai')
             ->where('u.started_at', '>=', $start->startOfDay()->utc())
             ->where('u.started_at', '<', $end->addDay()->startOfDay()->utc());
         $options = [

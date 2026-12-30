@@ -37,7 +37,7 @@ final class AiCostWallet
             }
             AiBudgetPeriod::query()->firstOrCreate(['environment' => config('app.env'), 'provider' => 'openai', 'billing_period' => now('UTC')->format('Y-m')],
                 ['reserved_cost_microusd' => 0, 'spent_cost_microusd' => 0]);
-            AiBudgetPeriod::query()->where('environment', config('app.env'))->where('provider', 'openai')->orderBy('id')->lockForUpdate()->get();
+            AiBudgetPeriod::query()->where('environment', config('app.env'))->whereIn('provider', AiCostLedger::openAiPools())->orderBy('id')->lockForUpdate()->get();
             $point = $this->points($org)->latest('id')->first();
             if (! $legacy) {
                 abort_unless(($point ? (int) $point->id : null) === (isset($data['expected_checkpoint_id']) ? (int) $data['expected_checkpoint_id'] : null), 409, 'AI_BALANCE_CHECKPOINT_CHANGED');

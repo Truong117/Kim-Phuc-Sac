@@ -2,7 +2,7 @@ import { AuthContext, type AuthContextValue } from "@/context/AuthContext";
 import { subscribeToSessionExpiration } from "@/services/apiClient";
 import { AuthServiceError } from "@/services/authService";
 import * as authService from "@/services/authService";
-import type { AuthUser, LoginCredentials } from "@/types/auth";
+import type { AuthUser } from "@/types/auth";
 import {
   endGreetingSession,
   startGreetingSession,
@@ -11,44 +11,45 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 export default function AuthProvider({ children }: React.PropsWithChildren) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [isInitializing, setIsInitializing] = useState(true);
+  const [sessionStatus, setSessionStatus] =
+    useState<AuthContextValue["sessionStatus"]>("checking");
+  const checking = sessionStatus === "checking" || sessionStatus === "waking";
 
-  useEffect(
-    () => subscribeToSessionExpiration(() => setCurrentUser(null)),
-    [],
-  );
+  useEffect(() => subscribeToSessionExpiration(() => setCurrentUser(null)), []);
 
   useEffect(() => {
-    let isActive = true;
-
-    authService
-      .getCurrentUser()
-      .then((user) => {
-        if (isActive) {
+    if (!checking) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // StrictMode can tear down the first effect before the request starts.
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      try {
+        const user = await authService.getCurrentUser({
+          signal,
+          onWaiting: (waiting) => {
+            if (waiting) setSessionStatus("waking");
+          },
+        });
+        if (!signal.aborted) {
           setCurrentUser(user);
+          setSessionStatus("ready");
         }
-      })
-      .catch(() => {
-        if (isActive) {
-          setCurrentUser(null);
-        }
-      })
-      .finally(() => {
-        if (isActive) {
-          setIsInitializing(false);
-        }
-      });
+      } catch {
+        if (!signal.aborted) setSessionStatus("unavailable");
+      }
+    });
+    return () => controller.abort();
+  }, [checking]);
 
-    return () => {
-      isActive = false;
-    };
-  }, []);
-
-  const login = useCallback(async (credentials: LoginCredentials) => {
-    const user = await authService.login(credentials);
-    startGreetingSession(user.id);
-    setCurrentUser(user);
-  }, []);
+  const login = useCallback<AuthContextValue["login"]>(
+    async (credentials, startup) => {
+      const user = await authService.login(credentials, startup);
+      startGreetingSession(user.id);
+      setCurrentUser(user);
+    },
+    [],
+  );
 
   const refreshCurrentUser = useCallback(async () => {
     const user = await authService.getCurrentUser();
@@ -82,7 +83,8 @@ export default function AuthProvider({ children }: React.PropsWithChildren) {
     () => ({
       currentUser,
       isAuthenticated: currentUser !== null,
-      isInitializing,
+      sessionStatus,
+      retrySession: () => setSessionStatus("checking"),
       login,
       logout,
       refreshCurrentUser,
@@ -90,7 +92,7 @@ export default function AuthProvider({ children }: React.PropsWithChildren) {
     }),
     [
       currentUser,
-      isInitializing,
+      sessionStatus,
       login,
       logout,
       refreshCurrentUser,
