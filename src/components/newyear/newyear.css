@@ -35,10 +35,10 @@
 
 @utility newyear-trigger {
   @apply relative grid size-11 shrink-0 place-items-center rounded-full;
-  background: linear-gradient(145deg,#183c68,#071831 76%);
-  color: #ffdc96;
-  border: 1px solid #d7ad62;
-  box-shadow: inset 0 0 0 3px #071930, inset 0 0 0 4px #efcc8788;
+  background: linear-gradient(145deg,#b23529,#8b1b1a 52%,#671010);
+  color: #ffe3a6;
+  border: 1px solid #d4a451;
+  box-shadow: inset 0 0 0 3px #831917, inset 0 0 0 4px #f4ca79a6;
   &:hover { filter: brightness(1.25); }
   @media (prefers-reduced-motion:no-preference) {
     &[data-unread=true] svg { animation: newyear-glow 2s ease-in-out 3; }
@@ -50,8 +50,8 @@
   inset-inline-end: -45px;
   top: calc(100% + 12px);
   white-space: nowrap;
-  color: #fff8e4;
-  background: #132846;
+  color: #fff6e3;
+  background: #7b1c1d;
 }
 
 @layer base {
@@ -59,7 +59,7 @@
 }
 
 @utility newyear-dialog {
-  --ny-ink: #172d4a;
+  --ny-ink: #801f20;
   --ny-gold: #ffe7a5;
   --ny-paper: #fffdf7;
   --ny-sans: "KPS New Year","Be Vietnam Pro",sans-serif;
@@ -284,12 +284,12 @@
     text-wrap: pretty;
   }
   & .message p { margin-bottom: .8em; }
-  & .message .recipient { font: 500 clamp(17px,4.3cqw,20px)/1.45 var(--ny-serif); color: var(--ny-ink); margin-bottom: 11px; }
+  & .message .recipient { font: 500 clamp(17px,4.3cqw,20px)/1.45 var(--ny-serif); color: #68261c; margin-bottom: 11px; }
   & .signature {
     margin: 4px 0 18px;
     font: 600 clamp(15px,4.2cqw,19px)/1.45 var(--ny-sans);
     font-synthesis: none;
-    color: #142c4b;
+    color: var(--ny-ink);
     text-rendering: geometricPrecision;
   }
   /* Keep the initial Đ's crossbar visible even at fractional display zoom. */
@@ -306,7 +306,15 @@
     pointer-events: none;
   }
   & .letter-actions { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
-  & .done { border-radius: 30px; padding: 10px 16px; color: #fff5dd; background: var(--ny-ink); font-size: 13px; }
+  & .done {
+    border-radius: 30px;
+    padding: 10px 16px;
+    color: #fff6e3;
+    background: linear-gradient(115deg,#7b1414,#a52823 55%,#751a17);
+    box-shadow: 0 4px 12px #6e1f1226,inset 0 0 0 1px #8b211d,
+      inset 0 0 0 3px #911e18,inset 0 0 0 3.8px #ffdd9380;
+    font-size: 13px;
+  }
   @media (prefers-reduced-motion:no-preference) {
     & .letter { animation: newyear-paper .58s cubic-bezier(.18,.7,.19,1) backwards; transform-origin: 0 50%; }
     & .message { animation: newyear-ink .55s ease-out .13s backwards; }
