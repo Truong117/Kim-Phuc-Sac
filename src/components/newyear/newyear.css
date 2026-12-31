@@ -62,7 +62,6 @@
   --ny-ink: #172d4a;
   --ny-gold: #ffe7a5;
   --ny-paper: #fffdf7;
-  --ny-night: #06152f;
   --ny-sans: "KPS New Year","Be Vietnam Pro",sans-serif;
   --ny-serif: "Playfair Display",Georgia,serif;
   --ny-gutter: clamp(8px,2dvh,24px);
@@ -119,18 +118,19 @@
     border-radius: 17px;
     pointer-events: none;
   }
-  & .cover { background: var(--ny-night); }
+  & .cover { background: #fff5e9; color: #68261c; }
+  & .cover::after { border-color: #a5642f80; }
   & .scene {
-    aspect-ratio: 3/2;
-    background: url("/images/newyear/fireworks.webp") center/cover;
+    height: calc(66.6667cqw + 22px);
+    background: url("/images/newyear/red-bow-2027.webp") center/cover;
     position: relative;
   }
   & .scene::after {
     content: "";
     position: absolute;
-    inset: auto 0 -1px;
-    height: 16%;
-    background: linear-gradient(transparent,var(--ny-night));
+    inset: auto 0 0;
+    height: 1px;
+    background: #af7433;
   }
   & .crest {
     display: block;
@@ -139,20 +139,45 @@
     mask: url("/images/logo/logo%20trang.png") center/contain no-repeat;
     background: linear-gradient(140deg,#f7c965,#fff2bc 36%,#e0a543 83%,#ffe997);
   }
-  & .scene .crest { position: absolute; inset-inline: 0; margin-inline: auto; top: 8%; }
+  & .scene .crest {
+    position: absolute;
+    inset-inline: 0;
+    margin-inline: auto;
+    top: 5.35%;
+    width: 12.4cqw;
+    background: #792112;
+  }
   & .intro {
-    padding: 6px 12px 18px;
+    position: relative;
+    isolation: isolate;
+    padding: 12px 12px 10px;
     display: grid;
     justify-items: center;
     grid-template-columns: minmax(0,1fr);
-    background: url("/images/newyear/stars.svg") center/100% 100% no-repeat,
-      radial-gradient(ellipse at 50% 105%,#1847756b,transparent 70%),linear-gradient(0deg,#06152f,#071931 65%,#031630);
+    background: radial-gradient(ellipse at 50% 26%,#fffaf0,#fff3df 69%,#f5e1c8);
+  }
+  & .intro::before, & .intro::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    bottom: 11px;
+    width: 24cqw;
+    aspect-ratio: 100/116;
+    background: url("/images/newyear/daisy-corner.svg") center/contain no-repeat;
+    opacity: .68;
+  }
+  & .intro::before { inset-inline-start: 11px; }
+  & .intro::after { inset-inline-end: 11px; }
+  & .intro:dir(ltr)::after, & .intro:dir(rtl)::before { transform: scaleX(-1); }
+  @container (max-width:350px) {
+    & .intro::before, & .intro::after { width: 21cqw; }
+    & .scene .crest { top: 6%; }
   }
   & h2 { font: 400 11.6cqw/1.15 "Great Vibes",cursive; letter-spacing: 0; }
   & .cover h2 {
-    background: linear-gradient(150deg,#f9c771 5%,#fff6ce 36%,#ffdd8c 58%,#f9cb82 68%,#fff2c7 90%);
-    background-clip: text;
-    color: transparent;
+    font-size: 12.35cqw;
+    color: #801f20;
     padding: .1em .08em .02em;
   }
   & .rule {
@@ -173,18 +198,35 @@
     background: linear-gradient(90deg,transparent,currentColor);
   }
   & .rule::after { transform: rotate(180deg); }
+  & .intro .rule { display: none; }
   & .intro p {
-    font: 500 clamp(16px,4.25cqw,20px)/1.55 var(--ny-serif);
-    color: #fff1dc;
-    margin: 8px 0 19px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3.1cqw;
+    font: 500 clamp(17px,4.65cqw,21px)/1.55 var(--ny-serif);
+    color: #4f2114;
+    margin: 3px 0 14px;
   }
+  & .intro p::before, & .intro p::after {
+    content: "";
+    flex: 0 1 15cqw;
+    width: 15cqw;
+    height: 9px;
+    background: linear-gradient(90deg,transparent,#ba772f);
+    clip-path: polygon(0% 44%,86% 44%,91% 0,98% 50%,91% 100%,86% 56%,0 56%);
+  }
+  & .intro p:dir(ltr)::after, & .intro p:dir(rtl)::before { transform: scaleX(-1); }
   & .open-gift {
-    background: linear-gradient(112deg,#f3c674,#ffeabb 33%,#ffda88 71%,#f1be68);
-    color: #132846;
-    box-shadow: inset 0 1px #fff4d3,0 6px 18px #0002;
+    background: linear-gradient(115deg,#7b1414,#a52823 55%,#751a17);
+    color: #fff6e3;
+    box-shadow: 0 4px 12px #6e1f1226,inset 0 0 0 1px #8b211d,
+      inset 0 0 0 3px #911e18,inset 0 0 0 3.8px #ffdd9380;
     border-radius: 50px;
+    width: min(100%,max(202px,57cqw));
+    font-size: clamp(14px,3.45cqw,15.5px);
     min-height: 46px;
-    padding: 11px 26px;
+    padding: 11px 12px;
   }
   & .envelope { width: 18px; height: 13px; border: 1.5px solid; border-radius: 3px; overflow: hidden; }
   & .envelope::before {
@@ -208,6 +250,12 @@
     color: #fff8e9;
     border-radius: 50%;
     background: #06152ebf;
+  }
+  &[data-screen=cover] .dismiss {
+    inset-inline-end: 9px;
+    top: 9px;
+    background: radial-gradient(#fffbf1 43%,#fffbf100 47%);
+    color: #7d1b14;
   }
   &[data-screen=letter] .dismiss { background: #fffdf7df; color: var(--ny-ink); }
   & .dismiss:hover, & .open-gift:hover, & .done:hover { filter: brightness(1.12); }
